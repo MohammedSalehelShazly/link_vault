@@ -1,0 +1,569 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../data/models/link_item.dart';
+import '../../data/services/link_preview_service.dart';
+import '../../logic/links_cubit.dart';
+import '../widgets/add_edit_link_dialog.dart';
+import '../widgets/link_card.dart';
+import '../widgets/sidebar.dart';
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key, required this.previewService});
+
+  final LinkPreviewService previewService;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  final _searchCtrl = TextEditingController();
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openAddDialog(BuildContext context) async {
+    final cubit = context.read<LinksCubit>();
+    final draft = await showDialog<LinkDraft>(
+      context: context,
+      builder: (_) => AddEditLinkDialog(
+        previewService: widget.previewService,
+        existingCategories: cubit.state.categoriesWithCounts.keys.toList(),
+      ),
+    );
+    if (draft != null && mounted) {
+      await cubit.addLink(draft);
+    }
+  }
+
+  Future<void> _openEditDialog(BuildContext context, LinkItem item) async {
+    final cubit = context.read<LinksCubit>();
+    final draft = await showDialog<LinkDraft>(
+      context: context,
+      builder: (_) => AddEditLinkDialog(
+        previewService: widget.previewService,
+        existingCategories: cubit.state.categoriesWithCounts.keys.toList(),
+        existingItem: item,
+      ),
+    );
+    if (draft != null && mounted) {
+      await cubit.updateLink(item, draft);
+    }
+  }
+
+  Future<void> _confirmDelete(BuildContext context, LinkItem item) async {
+    final cubit = context.read<LinksCubit>();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        title: const Text('Delete Link?'),
+        content: Text(
+          'This will permanently remove "${item.title}" and its cached thumbnail.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await cubit.deleteLink(item);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final useDrawer = screenWidth < 840;
+    final isPhone = screenWidth < 600;
+    final pagePadding = isPhone ? 12.0 : (useDrawer ? 16.0 : 22.0);
+
+    return BlocListener<LinksCubit, LinksState>(
+      listenWhen: (prev, curr) => prev.feedbackNonce != curr.feedbackNonce,
+      listener: (context, state) {
+        if (state.feedbackMessage != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(state.feedbackMessage!),
+              backgroundColor: state.feedbackIsError ? scheme.error : null,
+              duration: const Duration(seconds: 3),
+            ),
+          );
+        }
+      },
+      child: Scaffold(
+        key: _scaffoldKey,
+        drawer: useDrawer
+            ? Drawer(
+                width: (screenWidth * 0.84).clamp(260.0, 320.0),
+                child: const Sidebar(isDrawer: true),
+              )
+            : null,
+        floatingActionButton: isPhone
+            ? BlocBuilder<LinksCubit, LinksState>(
+                buildWhen: (prev, curr) => prev.isBusy != curr.isBusy,
+                builder: (context, state) {
+                  return FloatingActionButton.extended(
+                    onPressed:
+                        state.isBusy ? null : () => _openAddDialog(context),
+                    icon: const Icon(Icons.add_rounded),
+                    label: const Text('Add Link'),
+                  );
+                },
+              )
+            : null,
+        body: Row(
+          children: [
+            if (!useDrawer) const Sidebar(),
+            Expanded(
+              child: BlocBuilder<LinksCubit, LinksState>(
+                builder: (context, state) {
+                  final cubit = context.read<LinksCubit>();
+                  final links = state.filteredLinks;
+
+                  if (_searchCtrl.text != state.searchQuery) {
+                    _searchCtrl.value = TextEditingValue(
+                      text: state.searchQuery,
+                      selection: TextSelection.collapsed(
+                        offset: state.searchQuery.length,
+                      ),
+                    );
+                  }
+
+                  return SafeArea(
+                    bottom: false,
+                    child: Column(
+                      children: [
+                        // Responsive Top Toolbar
+                        _buildToolbar(
+                          context: context,
+                          state: state,
+                          cubit: cubit,
+                          scheme: scheme,
+                          useDrawer: useDrawer,
+                          isPhone: isPhone,
+                          horizontalPadding: pagePadding,
+                        ),
+
+                        if (state.isBusy)
+                          const LinearProgressIndicator(minHeight: 2),
+
+                        // Active filter chips bar (Wrap prevents overflow on phones)
+                        if (state.hasActiveFilters)
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              pagePadding,
+                              10,
+                              pagePadding,
+                              0,
+                            ),
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    'Showing ${links.length} of ${state.allLinks.length}',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  if (state.selectedCategory != null)
+                                    InputChip(
+                                      label: Text(
+                                        'Category: ${state.selectedCategory}',
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      onDeleted: () =>
+                                          cubit.selectCategory(null),
+                                    ),
+                                  if (state.selectedTag != null)
+                                    InputChip(
+                                      label: Text(
+                                        '#${state.selectedTag}',
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      onDeleted: () => cubit.selectTag(null),
+                                    ),
+                                  TextButton(
+                                    onPressed: cubit.clearFilters,
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    child: const Text('Clear all'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+
+                        // Content masonry grid / list
+                        Expanded(
+                          child: state.isLoading
+                              ? const Center(child: CircularProgressIndicator())
+                              : links.isEmpty
+                                  ? _EmptyState(
+                                      hasFilters: state.hasActiveFilters,
+                                      onAdd: () => _openAddDialog(context),
+                                      onClearFilters: cubit.clearFilters,
+                                    )
+                                  : state.isGridView
+                                      ? _ResponsiveMasonryGrid(
+                                          items: links,
+                                          padding: pagePadding,
+                                          bottomPadding: isPhone ? 88 : pagePadding,
+                                          itemBuilder: (item) => LinkCard(
+                                            key: ValueKey(item.id),
+                                            item: item,
+                                            isListMode: false,
+                                            onEdit: () =>
+                                                _openEditDialog(context, item),
+                                            onDelete: () =>
+                                                _confirmDelete(context, item),
+                                            onTagTap: cubit.selectTag,
+                                            onCategoryTap: cubit.selectCategory,
+                                          ),
+                                        )
+                                      : ListView.separated(
+                                          padding: EdgeInsets.fromLTRB(
+                                            pagePadding,
+                                            pagePadding,
+                                            pagePadding,
+                                            isPhone ? 88 : pagePadding,
+                                          ),
+                                          itemCount: links.length,
+                                          separatorBuilder: (_, __) =>
+                                              SizedBox(
+                                            height: isPhone ? 10 : 12,
+                                          ),
+                                          itemBuilder: (context, index) {
+                                            final item = links[index];
+                                            return LinkCard(
+                                              key: ValueKey(item.id),
+                                              item: item,
+                                              isListMode: true,
+                                              onEdit: () =>
+                                                  _openEditDialog(context, item),
+                                              onDelete: () =>
+                                                  _confirmDelete(context, item),
+                                              onTagTap: cubit.selectTag,
+                                              onCategoryTap: cubit.selectCategory,
+                                            );
+                                          },
+                                        ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildToolbar({
+    required BuildContext context,
+    required LinksState state,
+    required LinksCubit cubit,
+    required ColorScheme scheme,
+    required bool useDrawer,
+    required bool isPhone,
+    required double horizontalPadding,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final searchField = SizedBox(
+      height: 42,
+      child: TextField(
+        controller: _searchCtrl,
+        onChanged: cubit.setSearchQuery,
+        decoration: InputDecoration(
+          hintText: isPhone
+              ? 'Search links or tags...'
+              : 'Search title, description, URL, or tags...',
+          prefixIcon: const Icon(Icons.search_rounded, size: 20),
+          suffixIcon: state.searchQuery.isNotEmpty
+              ? IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  onPressed: () {
+                    _searchCtrl.clear();
+                    cubit.setSearchQuery('');
+                  },
+                )
+              : null,
+        ),
+      ),
+    );
+
+    final sortDropdown = DropdownButtonHideUnderline(
+      child: Container(
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: scheme.outlineVariant),
+        ),
+        child: DropdownButton<LinkSortOrder>(
+          value: state.sortOrder,
+          onChanged: (v) {
+            if (v != null) cubit.setSortOrder(v);
+          },
+          items: const [
+            DropdownMenuItem(
+              value: LinkSortOrder.newest,
+              child: Text('Newest', style: TextStyle(fontSize: 13)),
+            ),
+            DropdownMenuItem(
+              value: LinkSortOrder.oldest,
+              child: Text('Oldest', style: TextStyle(fontSize: 13)),
+            ),
+            DropdownMenuItem(
+              value: LinkSortOrder.titleAsc,
+              child: Text('Title A-Z', style: TextStyle(fontSize: 13)),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final viewToggle = IconButton.outlined(
+      tooltip: state.isGridView ? 'Switch to List view' : 'Switch to Grid view',
+      onPressed: cubit.toggleViewMode,
+      icon: Icon(
+        state.isGridView ? Icons.view_list_rounded : Icons.grid_view_rounded,
+        size: 20,
+      ),
+    );
+
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        horizontalPadding,
+        isPhone ? 10 : 14,
+        horizontalPadding,
+        isPhone ? 10 : 14,
+      ),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF111827) : Colors.white,
+        border: Border(
+          bottom: BorderSide(color: scheme.outlineVariant.withAlpha(120)),
+        ),
+      ),
+      child: isPhone
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Categories & Tags',
+                      onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+                      icon: const Icon(Icons.menu_rounded),
+                    ),
+                    const SizedBox(width: 2),
+                    Expanded(
+                      child: Text(
+                        state.selectedCategory ??
+                            (state.selectedTag != null
+                                ? '#${state.selectedTag}'
+                                : 'LinkVault'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    sortDropdown,
+                    const SizedBox(width: 6),
+                    viewToggle,
+                  ],
+                ),
+                const SizedBox(height: 8),
+                searchField,
+              ],
+            )
+          : Row(
+              children: [
+                if (useDrawer) ...[
+                  IconButton(
+                    tooltip: 'Categories & Tags',
+                    onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+                    icon: const Icon(Icons.menu_rounded),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                Expanded(child: searchField),
+                const SizedBox(width: 10),
+                sortDropdown,
+                const SizedBox(width: 8),
+                viewToggle,
+                const SizedBox(width: 10),
+                SizedBox(
+                  height: 42,
+                  child: FilledButton.icon(
+                    onPressed:
+                        state.isBusy ? null : () => _openAddDialog(context),
+                    icon: const Icon(Icons.add_rounded, size: 19),
+                    label: const Text('Add Link'),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+/// Adaptive multi-column masonry layout:
+/// - Phones (< 560px): 1 clean full-width column
+/// - Tablets (560px–899px): 2 columns
+/// - Desktop (>= 900px): 2 to 5 dynamic columns
+class _ResponsiveMasonryGrid extends StatelessWidget {
+  const _ResponsiveMasonryGrid({
+    required this.items,
+    required this.itemBuilder,
+    required this.padding,
+    required this.bottomPadding,
+  });
+
+  final List<LinkItem> items;
+  final Widget Function(LinkItem item) itemBuilder;
+  final double padding;
+  final double bottomPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final spacing = padding < 16 ? 12.0 : 16.0;
+        final usableWidth = constraints.maxWidth - (padding * 2);
+        final int columnCount;
+        if (usableWidth < 540) {
+          columnCount = 1;
+        } else if (usableWidth < 860) {
+          columnCount = 2;
+        } else {
+          columnCount = (usableWidth / 320).floor().clamp(2, 5);
+        }
+
+        final columns = List.generate(columnCount, (_) => <LinkItem>[]);
+        for (var i = 0; i < items.length; i++) {
+          columns[i % columnCount].add(items[i]);
+        }
+
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            padding,
+            padding,
+            padding,
+            bottomPadding,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var colIdx = 0; colIdx < columnCount; colIdx++) ...[
+                if (colIdx > 0) SizedBox(width: spacing),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var rowIdx = 0;
+                          rowIdx < columns[colIdx].length;
+                          rowIdx++) ...[
+                        if (rowIdx > 0) SizedBox(height: spacing),
+                        itemBuilder(columns[colIdx][rowIdx]),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState({
+    required this.hasFilters,
+    required this.onAdd,
+    required this.onClearFilters,
+  });
+
+  final bool hasFilters;
+  final VoidCallback onAdd;
+  final VoidCallback onClearFilters;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              hasFilters ? Icons.search_off_rounded : Icons.bookmarks_outlined,
+              size: 56,
+              color: scheme.onSurfaceVariant.withAlpha(140),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              hasFilters ? 'No matching links found' : 'Your LinkVault is empty',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              hasFilters
+                  ? 'Try adjusting your search query or clearing active filters.'
+                  : 'Add your first link to automatically fetch its preview and cache its thumbnail locally.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 18),
+            if (hasFilters)
+              OutlinedButton(
+                onPressed: onClearFilters,
+                child: const Text('Clear Filters'),
+              )
+            else
+              FilledButton.icon(
+                onPressed: onAdd,
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Add First Link'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

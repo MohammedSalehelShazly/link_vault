@@ -1,0 +1,873 @@
+import 'dart:io';
+
+import 'package:equatable/equatable.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:path/path.dart' as p;
+import 'package:uuid/uuid.dart';
+
+import '../data/datasources/link_local_db.dart';
+import '../data/models/link_item.dart';
+import '../data/services/backup_service.dart';
+import '../data/services/google_drive_sync_service.dart';
+import '../data/services/json_sync_service.dart';
+import '../data/services/thumbnail_cache_service.dart';
+
+enum LinkSortOrder { newest, oldest, titleAsc }
+
+class LinkDraft {
+  const LinkDraft({
+    required this.url,
+    required this.title,
+    required this.description,
+    required this.category,
+    required this.tags,
+    this.thumbnailUrl,
+    this.pickedLocalImagePath,
+    this.removeThumbnail = false,
+  });
+
+  final String url;
+  final String title;
+  final String description;
+  final String category;
+  final List<String> tags;
+  final String? thumbnailUrl;
+  final String? pickedLocalImagePath;
+  final bool removeThumbnail;
+}
+
+class LinksState extends Equatable {
+  const LinksState({
+    this.allLinks = const [],
+    this.isLoading = false,
+    this.isBusy = false,
+    this.isSyncing = false,
+    this.syncFilePath,
+    this.lastSyncedAt,
+    this.isGoogleDriveConnected = false,
+    this.googleDriveEmail,
+    this.googleDriveLastSyncedAt,
+    this.savedClientId,
+    this.savedClientSecret,
+    this.searchQuery = '',
+    this.selectedCategory,
+    this.selectedTag,
+    this.sortOrder = LinkSortOrder.newest,
+    this.isGridView = true,
+    this.isDarkMode = false,
+    this.feedbackMessage,
+    this.feedbackIsError = false,
+    this.feedbackNonce = 0,
+  });
+
+  final List<LinkItem> allLinks;
+  final bool isLoading;
+  final bool isBusy;
+  final bool isSyncing;
+  final String? syncFilePath;
+  final DateTime? lastSyncedAt;
+  final bool isGoogleDriveConnected;
+  final String? googleDriveEmail;
+  final DateTime? googleDriveLastSyncedAt;
+  final String? savedClientId;
+  final String? savedClientSecret;
+  final String searchQuery;
+  final String? selectedCategory;
+  final String? selectedTag;
+  final LinkSortOrder sortOrder;
+  final bool isGridView;
+  final bool isDarkMode;
+  final String? feedbackMessage;
+  final bool feedbackIsError;
+  final int feedbackNonce;
+
+  bool get isJsonLinked => syncFilePath != null && syncFilePath!.isNotEmpty;
+
+  String get syncFileName => isJsonLinked ? p.basename(syncFilePath!) : '';
+
+  List<LinkItem> get filteredLinks {
+    final q = searchQuery.trim().toLowerCase();
+    final filtered = allLinks.where((item) {
+      if (selectedCategory != null && item.category != selectedCategory) {
+        return false;
+      }
+      if (selectedTag != null && !item.tags.contains(selectedTag)) {
+        return false;
+      }
+      if (q.isNotEmpty) {
+        final inTitle = item.title.toLowerCase().contains(q);
+        final inDesc = item.description.toLowerCase().contains(q);
+        final inUrl = item.url.toLowerCase().contains(q);
+        final inCat = item.category.toLowerCase().contains(q);
+        final inTags = item.tags.any((t) => t.toLowerCase().contains(q));
+        if (!inTitle && !inDesc && !inUrl && !inCat && !inTags) {
+          return false;
+        }
+      }
+      return true;
+    }).toList();
+
+    switch (sortOrder) {
+      case LinkSortOrder.newest:
+        filtered.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      case LinkSortOrder.oldest:
+        filtered.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      case LinkSortOrder.titleAsc:
+        filtered.sort(
+          (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+        );
+    }
+    return filtered;
+  }
+
+  Map<String, int> get categoriesWithCounts {
+    final map = <String, int>{};
+    for (final link in allLinks) {
+      map[link.category] = (map[link.category] ?? 0) + 1;
+    }
+    final sortedKeys = map.keys.toList()..sort();
+    return {for (final k in sortedKeys) k: map[k]!};
+  }
+
+  Map<String, int> get tagsWithCounts {
+    final map = <String, int>{};
+    for (final link in allLinks) {
+      for (final tag in link.tags) {
+        map[tag] = (map[tag] ?? 0) + 1;
+      }
+    }
+    final sortedEntries = map.entries.toList()
+      ..sort((a, b) {
+        final cmp = b.value.compareTo(a.value);
+        return cmp != 0 ? cmp : a.key.compareTo(b.key);
+      });
+    return {for (final e in sortedEntries) e.key: e.value};
+  }
+
+  bool get hasActiveFilters =>
+      searchQuery.trim().isNotEmpty ||
+      selectedCategory != null ||
+      selectedTag != null;
+
+  LinksState copyWith({
+    List<LinkItem>? allLinks,
+    bool? isLoading,
+    bool? isBusy,
+    bool? isSyncing,
+    String? syncFilePath,
+    bool clearSyncFilePath = false,
+    DateTime? lastSyncedAt,
+    bool clearLastSyncedAt = false,
+    bool? isGoogleDriveConnected,
+    String? googleDriveEmail,
+    bool clearGoogleDriveEmail = false,
+    DateTime? googleDriveLastSyncedAt,
+    bool clearGoogleDriveLastSyncedAt = false,
+    String? savedClientId,
+    String? savedClientSecret,
+    String? searchQuery,
+    String? selectedCategory,
+    bool clearCategory = false,
+    String? selectedTag,
+    bool clearTag = false,
+    LinkSortOrder? sortOrder,
+    bool? isGridView,
+    bool? isDarkMode,
+    String? feedbackMessage,
+    bool? feedbackIsError,
+    int? feedbackNonce,
+  }) {
+    return LinksState(
+      allLinks: allLinks ?? this.allLinks,
+      isLoading: isLoading ?? this.isLoading,
+      isBusy: isBusy ?? this.isBusy,
+      isSyncing: isSyncing ?? this.isSyncing,
+      syncFilePath:
+          clearSyncFilePath ? null : (syncFilePath ?? this.syncFilePath),
+      lastSyncedAt:
+          clearLastSyncedAt ? null : (lastSyncedAt ?? this.lastSyncedAt),
+      isGoogleDriveConnected:
+          isGoogleDriveConnected ?? this.isGoogleDriveConnected,
+      googleDriveEmail: clearGoogleDriveEmail
+          ? null
+          : (googleDriveEmail ?? this.googleDriveEmail),
+      googleDriveLastSyncedAt: clearGoogleDriveLastSyncedAt
+          ? null
+          : (googleDriveLastSyncedAt ?? this.googleDriveLastSyncedAt),
+      savedClientId: savedClientId ?? this.savedClientId,
+      savedClientSecret: savedClientSecret ?? this.savedClientSecret,
+      searchQuery: searchQuery ?? this.searchQuery,
+      selectedCategory:
+          clearCategory ? null : (selectedCategory ?? this.selectedCategory),
+      selectedTag: clearTag ? null : (selectedTag ?? this.selectedTag),
+      sortOrder: sortOrder ?? this.sortOrder,
+      isGridView: isGridView ?? this.isGridView,
+      isDarkMode: isDarkMode ?? this.isDarkMode,
+      feedbackMessage: feedbackMessage ?? this.feedbackMessage,
+      feedbackIsError: feedbackIsError ?? this.feedbackIsError,
+      feedbackNonce: feedbackNonce ?? this.feedbackNonce,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+        allLinks,
+        isLoading,
+        isBusy,
+        isSyncing,
+        syncFilePath,
+        lastSyncedAt,
+        isGoogleDriveConnected,
+        googleDriveEmail,
+        googleDriveLastSyncedAt,
+        savedClientId,
+        savedClientSecret,
+        searchQuery,
+        selectedCategory,
+        selectedTag,
+        sortOrder,
+        isGridView,
+        isDarkMode,
+        feedbackMessage,
+        feedbackIsError,
+        feedbackNonce,
+      ];
+}
+
+class LinksCubit extends Cubit<LinksState> {
+  LinksCubit({
+    required LinkLocalDb db,
+    required ThumbnailCacheService cacheService,
+    required BackupService backupService,
+    required JsonSyncService syncService,
+    required GoogleDriveSyncService driveSyncService,
+  })  : _db = db,
+        _cacheService = cacheService,
+        _backupService = backupService,
+        _syncService = syncService,
+        _driveSyncService = driveSyncService,
+        super(const LinksState());
+
+  final LinkLocalDb _db;
+  final ThumbnailCacheService _cacheService;
+  final BackupService _backupService;
+  final JsonSyncService _syncService;
+  final GoogleDriveSyncService _driveSyncService;
+  final _uuid = const Uuid();
+
+  SyncConfig _syncConfig = const SyncConfig();
+
+  void _emitFeedback(String message, {bool isError = false}) {
+    emit(
+      state.copyWith(
+        feedbackMessage: message,
+        feedbackIsError: isError,
+        feedbackNonce: state.feedbackNonce + 1,
+      ),
+    );
+  }
+
+  Future<void> loadLinks() async {
+    emit(state.copyWith(isLoading: true));
+    try {
+      final links = await _db.getAllLinks();
+      _syncConfig = await _syncService.loadConfig();
+      final driveAuth = await _driveSyncService.loadAuth();
+
+      emit(
+        state.copyWith(
+          allLinks: links,
+          isLoading: false,
+          syncFilePath: _syncConfig.syncFilePath,
+          lastSyncedAt: _syncConfig.lastSyncedAt,
+          isGoogleDriveConnected: driveAuth.isConnected,
+          googleDriveEmail: driveAuth.userEmail,
+          googleDriveLastSyncedAt: driveAuth.lastSyncedAt,
+          savedClientId: driveAuth.clientId,
+          savedClientSecret: driveAuth.clientSecret,
+        ),
+      );
+
+      // Auto-sync online with Google Drive on launch
+      if (driveAuth.isConnected) {
+        await syncWithGoogleDrive(silentIfNoChanges: true);
+      }
+
+      // Auto-sync with local JSON file if also configured
+      if (_syncConfig.syncFilePath != null &&
+          _syncConfig.syncFilePath!.isNotEmpty) {
+        await syncWithLinkedJson(silentIfNoChanges: true);
+      }
+    } catch (e) {
+      emit(state.copyWith(isLoading: false));
+      _emitFeedback('Failed to load links: $e', isError: true);
+    }
+  }
+
+  // ===================== GOOGLE DRIVE ONLINE SYNC =====================
+
+  Future<void> connectGoogleDrive({
+    required String clientId,
+    required String clientSecret,
+  }) async {
+    emit(
+      state.copyWith(
+        isSyncing: true,
+        savedClientId: clientId.trim(),
+        savedClientSecret: clientSecret.trim(),
+      ),
+    );
+    try {
+      final auth = await _driveSyncService.signIn(
+        clientId: clientId,
+        clientSecret: clientSecret,
+      );
+      emit(
+        state.copyWith(
+          isSyncing: false,
+          isGoogleDriveConnected: auth.isConnected,
+          googleDriveEmail: auth.userEmail,
+          savedClientId: auth.clientId,
+          savedClientSecret: auth.clientSecret,
+        ),
+      );
+      await syncWithGoogleDrive(silentIfNoChanges: false);
+    } catch (e) {
+      emit(state.copyWith(isSyncing: false));
+      _emitFeedback('Google Drive sign-in failed: $e', isError: true);
+    }
+  }
+
+  Future<void> completeGoogleDriveSignInFromUrl({
+    required String clientId,
+    required String clientSecret,
+    required String redirectUrl,
+  }) async {
+    emit(
+      state.copyWith(
+        isSyncing: true,
+        savedClientId: clientId.trim(),
+        savedClientSecret: clientSecret.trim(),
+      ),
+    );
+    try {
+      final auth = await _driveSyncService.completeSignInFromRedirectUrl(
+        clientId: clientId,
+        clientSecret: clientSecret,
+        redirectUrl: redirectUrl,
+      );
+      emit(
+        state.copyWith(
+          isSyncing: false,
+          isGoogleDriveConnected: auth.isConnected,
+          googleDriveEmail: auth.userEmail,
+          savedClientId: auth.clientId,
+          savedClientSecret: auth.clientSecret,
+        ),
+      );
+      await syncWithGoogleDrive(silentIfNoChanges: false);
+    } catch (e) {
+      emit(state.copyWith(isSyncing: false));
+      _emitFeedback('Google Drive sign-in failed: $e', isError: true);
+    }
+  }
+
+  Future<void> syncWithGoogleDrive({bool silentIfNoChanges = false}) async {
+    if (!_driveSyncService.authState.isConnected) return;
+    emit(state.copyWith(isSyncing: true));
+    try {
+      final localLinks = await _db.getAllLinks();
+      final remoteRawJson = await _driveSyncService.downloadSyncJson();
+
+      final result = await _syncService.mergeWithRawJson(
+        rawJson: remoteRawJson,
+        localLinks: localLinks,
+        localDeletedIds: _syncConfig.deletedIds,
+      );
+
+      // Apply remote deletions locally
+      final localById = {for (final l in localLinks) l.id: l};
+      for (final deletedId in result.idsToDeleteLocally) {
+        await _db.deleteLink(deletedId);
+        await _cacheService.deleteCachedFile(
+          localById[deletedId]?.thumbnailLocalPath,
+        );
+      }
+
+      // Apply remote additions/updates locally
+      for (final item in result.itemsToUpsertLocally) {
+        await _db.insertLink(item);
+      }
+
+      final refreshedLinks = await _db.getAllLinks();
+      final mergedJson = await _syncService.buildSyncJsonString(
+        links: refreshedLinks,
+        deletedIds: result.mergedDeletedIds,
+      );
+
+      await _driveSyncService.uploadSyncJson(mergedJson);
+
+      final now = DateTime.now();
+      _syncConfig = _syncConfig.copyWith(deletedIds: result.mergedDeletedIds);
+      await _syncService.saveConfig(_syncConfig);
+
+      emit(
+        state.copyWith(
+          allLinks: refreshedLinks,
+          isSyncing: false,
+          googleDriveLastSyncedAt: now,
+        ),
+      );
+
+      final hasChanges = result.addedCount > 0 ||
+          result.updatedCount > 0 ||
+          result.removedCount > 0;
+      if (!silentIfNoChanges || hasChanges) {
+        final msg = hasChanges
+            ? 'Google Drive synced (+${result.addedCount} added, ${result.updatedCount} updated, ${result.removedCount} removed).'
+            : 'Synced with Google Drive (LinkVault/link_vault_sync.json).';
+        _emitFeedback(msg);
+      }
+    } catch (e) {
+      emit(state.copyWith(isSyncing: false));
+      _emitFeedback('Google Drive sync error: $e', isError: true);
+    }
+  }
+
+  Future<void> disconnectGoogleDrive() async {
+    await _driveSyncService.signOut();
+    emit(
+      state.copyWith(
+        isGoogleDriveConnected: false,
+        clearGoogleDriveEmail: true,
+        clearGoogleDriveLastSyncedAt: true,
+      ),
+    );
+    _emitFeedback('Disconnected from Google Drive. Local data is kept.');
+  }
+
+  Future<void> _pushToAllSyncTargets(List<LinkItem> currentLinks) async {
+    // 1. Push to online Google Drive API
+    if (_driveSyncService.authState.isConnected) {
+      try {
+        emit(state.copyWith(isSyncing: true));
+        final jsonStr = await _syncService.buildSyncJsonString(
+          links: currentLinks,
+          deletedIds: _syncConfig.deletedIds,
+        );
+        await _driveSyncService.uploadSyncJson(jsonStr);
+        emit(
+          state.copyWith(
+            isSyncing: false,
+            googleDriveLastSyncedAt: DateTime.now(),
+          ),
+        );
+      } catch (e) {
+        emit(state.copyWith(isSyncing: false));
+        _emitFeedback(
+          'Saved locally, but Google Drive upload failed: $e',
+          isError: true,
+        );
+      }
+    }
+
+    // 2. Push to local JSON file if linked
+    final path = _syncConfig.syncFilePath;
+    if (path != null && path.isNotEmpty) {
+      try {
+        await _syncService.writeSyncFile(
+          filePath: path,
+          links: currentLinks,
+          deletedIds: _syncConfig.deletedIds,
+        );
+        final now = DateTime.now();
+        _syncConfig = _syncConfig.copyWith(lastSyncedAt: now);
+        await _syncService.saveConfig(_syncConfig);
+        emit(state.copyWith(lastSyncedAt: now));
+      } catch (e) {
+        _emitFeedback(
+          'Saved locally, but local JSON auto-save failed: $e',
+          isError: true,
+        );
+      }
+    }
+  }
+
+  // ===================== LOCAL JSON FILE SYNC =====================
+
+  Future<void> createAndLinkJsonFile() async {
+    try {
+      final outputPath = await FilePicker.platform.saveFile(
+        dialogTitle: 'Create Auto-Saved JSON File',
+        fileName: 'link_vault_sync.json',
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+      );
+      if (outputPath == null) return;
+
+      emit(state.copyWith(isSyncing: true));
+      await _syncService.writeSyncFile(
+        filePath: outputPath,
+        links: state.allLinks,
+        deletedIds: _syncConfig.deletedIds,
+      );
+      final now = DateTime.now();
+      _syncConfig = _syncConfig.copyWith(
+        syncFilePath: outputPath,
+        lastSyncedAt: now,
+      );
+      await _syncService.saveConfig(_syncConfig);
+
+      emit(
+        state.copyWith(
+          isSyncing: false,
+          syncFilePath: outputPath,
+          lastSyncedAt: now,
+        ),
+      );
+      _emitFeedback('Linked local JSON file: ${p.basename(outputPath)}');
+    } catch (e) {
+      emit(state.copyWith(isSyncing: false));
+      _emitFeedback('Failed to create JSON file: $e', isError: true);
+    }
+  }
+
+  Future<void> linkExistingJsonFile() async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        dialogTitle: 'Select Existing LinkVault JSON File',
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+      );
+      final path = picked?.files.single.path;
+      if (path == null) return;
+
+      _syncConfig = _syncConfig.copyWith(syncFilePath: path);
+      await _syncService.saveConfig(_syncConfig);
+      emit(state.copyWith(syncFilePath: path));
+
+      await syncWithLinkedJson(silentIfNoChanges: false);
+    } catch (e) {
+      _emitFeedback('Failed to link JSON file: $e', isError: true);
+    }
+  }
+
+  Future<void> syncWithLinkedJson({bool silentIfNoChanges = false}) async {
+    final path = _syncConfig.syncFilePath;
+    if (path == null || path.isEmpty) return;
+
+    emit(state.copyWith(isSyncing: true));
+    try {
+      final localLinks = await _db.getAllLinks();
+      final result = await _syncService.mergeWithSyncFile(
+        filePath: path,
+        localLinks: localLinks,
+        localDeletedIds: _syncConfig.deletedIds,
+      );
+
+      final localById = {for (final l in localLinks) l.id: l};
+      for (final deletedId in result.idsToDeleteLocally) {
+        await _db.deleteLink(deletedId);
+        await _cacheService.deleteCachedFile(
+          localById[deletedId]?.thumbnailLocalPath,
+        );
+      }
+
+      for (final item in result.itemsToUpsertLocally) {
+        await _db.insertLink(item);
+      }
+
+      final refreshedLinks = await _db.getAllLinks();
+
+      await _syncService.writeSyncFile(
+        filePath: path,
+        links: refreshedLinks,
+        deletedIds: result.mergedDeletedIds,
+      );
+
+      final now = DateTime.now();
+      _syncConfig = _syncConfig.copyWith(
+        deletedIds: result.mergedDeletedIds,
+        lastSyncedAt: now,
+      );
+      await _syncService.saveConfig(_syncConfig);
+
+      emit(
+        state.copyWith(
+          allLinks: refreshedLinks,
+          isSyncing: false,
+          lastSyncedAt: now,
+        ),
+      );
+
+      final hasChanges = result.addedCount > 0 ||
+          result.updatedCount > 0 ||
+          result.removedCount > 0;
+      if (!silentIfNoChanges || hasChanges) {
+        final summary = hasChanges
+            ? 'Local JSON synced (+${result.addedCount} added, ${result.updatedCount} updated, ${result.removedCount} removed).'
+            : 'Already up to date with ${p.basename(path)}.';
+        _emitFeedback(summary);
+      }
+    } catch (e) {
+      emit(state.copyWith(isSyncing: false));
+      _emitFeedback('Local JSON sync error: $e', isError: true);
+    }
+  }
+
+  Future<void> unlinkJsonFile() async {
+    _syncConfig = _syncConfig.copyWith(clearSyncFilePath: true);
+    await _syncService.saveConfig(_syncConfig);
+    emit(
+      state.copyWith(
+        clearSyncFilePath: true,
+        clearLastSyncedAt: true,
+      ),
+    );
+    _emitFeedback('Unlinked local JSON file.');
+  }
+
+  // ===================== CRUD =====================
+
+  Future<void> addLink(LinkDraft draft) async {
+    emit(state.copyWith(isBusy: true));
+    try {
+      final id = _uuid.v4();
+      final now = DateTime.now();
+
+      String? cachedPath;
+      String? savedThumbUrl = draft.thumbnailUrl;
+
+      if (draft.removeThumbnail) {
+        cachedPath = null;
+        savedThumbUrl = null;
+      } else if (draft.pickedLocalImagePath != null) {
+        cachedPath = await _cacheService.cacheFromLocalFile(
+          draft.pickedLocalImagePath!,
+          id,
+        );
+        savedThumbUrl = null;
+      } else if (draft.thumbnailUrl != null && draft.thumbnailUrl!.isNotEmpty) {
+        cachedPath = await _cacheService.cacheFromUrl(draft.thumbnailUrl!, id);
+      }
+
+      final item = LinkItem(
+        id: id,
+        url: draft.url,
+        title: draft.title.trim().isEmpty ? draft.url : draft.title.trim(),
+        description: draft.description.trim(),
+        category:
+            draft.category.trim().isEmpty ? 'General' : draft.category.trim(),
+        tags: draft.tags,
+        thumbnailUrl: savedThumbUrl,
+        thumbnailLocalPath: cachedPath,
+        createdAt: now,
+        updatedAt: now,
+      );
+
+      await _db.insertLink(item);
+      final links = await _db.getAllLinks();
+      emit(state.copyWith(allLinks: links, isBusy: false));
+      await _pushToAllSyncTargets(links);
+      _emitFeedback(
+        state.isGoogleDriveConnected
+            ? 'Link saved & uploaded to Google Drive.'
+            : 'Link saved with local thumbnail cache.',
+      );
+    } catch (e) {
+      emit(state.copyWith(isBusy: false));
+      _emitFeedback('Failed to save link: $e', isError: true);
+    }
+  }
+
+  Future<void> updateLink(LinkItem existing, LinkDraft draft) async {
+    emit(state.copyWith(isBusy: true));
+    try {
+      String? newLocalPath = existing.thumbnailLocalPath;
+      String? newThumbUrl = draft.thumbnailUrl;
+      String? pathToDelete;
+
+      if (draft.removeThumbnail) {
+        pathToDelete = existing.thumbnailLocalPath;
+        newLocalPath = null;
+        newThumbUrl = null;
+      } else if (draft.pickedLocalImagePath != null) {
+        final cached = await _cacheService.cacheFromLocalFile(
+          draft.pickedLocalImagePath!,
+          existing.id,
+        );
+        if (cached != null) {
+          pathToDelete = existing.thumbnailLocalPath;
+          newLocalPath = cached;
+          newThumbUrl = null;
+        }
+      } else if (draft.thumbnailUrl != null &&
+          draft.thumbnailUrl!.isNotEmpty &&
+          draft.thumbnailUrl != existing.thumbnailUrl) {
+        final cached = await _cacheService.cacheFromUrl(
+          draft.thumbnailUrl!,
+          existing.id,
+        );
+        pathToDelete = existing.thumbnailLocalPath;
+        newLocalPath = cached;
+        newThumbUrl = draft.thumbnailUrl;
+      }
+
+      final updated = existing.copyWith(
+        url: draft.url,
+        title: draft.title.trim().isEmpty ? draft.url : draft.title.trim(),
+        description: draft.description.trim(),
+        category:
+            draft.category.trim().isEmpty ? 'General' : draft.category.trim(),
+        tags: draft.tags,
+        thumbnailUrl: newThumbUrl,
+        clearThumbnailUrl: newThumbUrl == null,
+        thumbnailLocalPath: newLocalPath,
+        clearThumbnailLocalPath: newLocalPath == null,
+        updatedAt: DateTime.now(),
+      );
+
+      await _db.updateLink(updated);
+      if (pathToDelete != null && pathToDelete != newLocalPath) {
+        await _cacheService.deleteCachedFile(pathToDelete);
+      }
+
+      final links = await _db.getAllLinks();
+      emit(state.copyWith(allLinks: links, isBusy: false));
+      await _pushToAllSyncTargets(links);
+      _emitFeedback(
+        state.isGoogleDriveConnected
+            ? 'Link updated & synced to Google Drive.'
+            : 'Link updated.',
+      );
+    } catch (e) {
+      emit(state.copyWith(isBusy: false));
+      _emitFeedback('Failed to update link: $e', isError: true);
+    }
+  }
+
+  Future<void> deleteLink(LinkItem item) async {
+    emit(state.copyWith(isBusy: true));
+    try {
+      await _db.deleteLink(item.id);
+      await _cacheService.deleteCachedFile(item.thumbnailLocalPath);
+
+      final updatedDeleted = Map<String, DateTime>.from(_syncConfig.deletedIds)
+        ..[item.id] = DateTime.now();
+      _syncConfig = _syncConfig.copyWith(deletedIds: updatedDeleted);
+      await _syncService.saveConfig(_syncConfig);
+
+      final links = await _db.getAllLinks();
+      emit(state.copyWith(allLinks: links, isBusy: false));
+      await _pushToAllSyncTargets(links);
+      _emitFeedback(
+        state.isGoogleDriveConnected
+            ? 'Link deleted & synced to Google Drive.'
+            : 'Link deleted.',
+      );
+    } catch (e) {
+      emit(state.copyWith(isBusy: false));
+      _emitFeedback('Failed to delete link: $e', isError: true);
+    }
+  }
+
+  Future<void> exportBackup() async {
+    if (state.allLinks.isEmpty) {
+      _emitFeedback('No links to export yet.', isError: true);
+      return;
+    }
+
+    try {
+      final timestamp = DateTime.now().toIso8601String().split('T').first;
+      final outputPath = await FilePicker.platform.saveFile(
+        dialogTitle: 'Export LinkVault Backup',
+        fileName: 'link_vault_backup_$timestamp.json',
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+      );
+      if (outputPath == null) return;
+
+      emit(state.copyWith(isBusy: true));
+      final jsonStr = await _backupService.exportToJson(state.allLinks);
+      await File(outputPath).writeAsString(jsonStr, flush: true);
+      emit(state.copyWith(isBusy: false));
+      _emitFeedback('Exported ${state.allLinks.length} links to JSON.');
+    } catch (e) {
+      emit(state.copyWith(isBusy: false));
+      _emitFeedback('Export failed: $e', isError: true);
+    }
+  }
+
+  Future<void> importBackup() async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        dialogTitle: 'Import LinkVault JSON Backup',
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+      );
+      final path = picked?.files.single.path;
+      if (path == null) return;
+
+      emit(state.copyWith(isBusy: true));
+      final rawJson = await File(path).readAsString();
+      final existingUrls =
+          state.allLinks.map((e) => e.url.toLowerCase()).toSet();
+
+      final result = await _backupService.importFromJson(
+        rawJson,
+        existingUrls: existingUrls,
+      );
+
+      for (final item in result.items) {
+        await _db.insertLink(item);
+      }
+
+      final links = await _db.getAllLinks();
+      emit(state.copyWith(allLinks: links, isBusy: false));
+      await _pushToAllSyncTargets(links);
+      _emitFeedback(
+        'Imported ${result.items.length} links'
+        '${result.skippedCount > 0 ? ' (${result.skippedCount} skipped as duplicates/invalid)' : ''}.',
+      );
+    } catch (e) {
+      emit(state.copyWith(isBusy: false));
+      _emitFeedback('Import failed: $e', isError: true);
+    }
+  }
+
+  void setSearchQuery(String query) => emit(state.copyWith(searchQuery: query));
+
+  void selectCategory(String? category) {
+    if (category == null) {
+      emit(state.copyWith(clearCategory: true));
+    } else {
+      emit(state.copyWith(selectedCategory: category));
+    }
+  }
+
+  void selectTag(String? tag) {
+    if (tag == null || state.selectedTag == tag) {
+      emit(state.copyWith(clearTag: true));
+    } else {
+      emit(state.copyWith(selectedTag: tag));
+    }
+  }
+
+  void clearFilters() {
+    emit(
+      state.copyWith(
+        searchQuery: '',
+        clearCategory: true,
+        clearTag: true,
+      ),
+    );
+  }
+
+  void setSortOrder(LinkSortOrder order) =>
+      emit(state.copyWith(sortOrder: order));
+
+  void toggleViewMode() => emit(state.copyWith(isGridView: !state.isGridView));
+
+  void toggleTheme() => emit(state.copyWith(isDarkMode: !state.isDarkMode));
+}
