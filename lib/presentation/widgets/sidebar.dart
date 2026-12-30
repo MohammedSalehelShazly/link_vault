@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../logic/links_cubit.dart';
@@ -25,15 +24,23 @@ class Sidebar extends StatelessWidget {
     return '$hh:$mm';
   }
 
+  Future<void> _handleConnectGoogleDrive(BuildContext context) async {
+    final cubit = context.read<LinksCubit>();
+    if (cubit.supportsOneTapGoogleDrive) {
+      await cubit.connectGoogleDriveOneTap();
+      return;
+    }
+    await _showConnectGoogleDriveDialog(context);
+  }
+
   Future<void> _showConnectGoogleDriveDialog(BuildContext context) async {
     final cubit = context.read<LinksCubit>();
     final idCtrl = TextEditingController(text: cubit.state.savedClientId ?? '');
     final secretCtrl = TextEditingController(
       text: cubit.state.savedClientSecret ?? '',
     );
-    final redirectCtrl = TextEditingController();
 
-    final action = await showDialog<String>(
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
@@ -53,7 +60,7 @@ class Sidebar extends StatelessWidget {
               children: [
                 const Text(
                   'Enter your Google Cloud OAuth 2.0 Desktop App credentials once. '
-                  'LinkVault will open Google Sign-In and sync '
+                  'LinkVault will open Google Sign-In in your browser and sync '
                   'LinkVault/link_vault_sync.json directly to your Google Drive.',
                   style: TextStyle(fontSize: 12.5, height: 1.4),
                 ),
@@ -74,57 +81,19 @@ class Sidebar extends StatelessWidget {
                     hintText: 'GOCSPX-...',
                   ),
                 ),
-                const SizedBox(height: 16),
-                const Divider(height: 1),
-                const SizedBox(height: 12),
-                Text(
-                  'Android fallback: If the browser stops on a 127.0.0.1 error '
-                  'after approving, copy the full URL from the browser bar, '
-                  'close it, paste it below, and tap Complete with URL.',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    height: 1.35,
-                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: redirectCtrl,
-                  decoration: InputDecoration(
-                    labelText: 'Redirect URL (optional)',
-                    hintText: 'Paste redirected loopback URL here',
-                    suffixIcon: IconButton(
-                      tooltip: 'Paste from clipboard',
-                      icon: const Icon(Icons.content_paste_rounded, size: 18),
-                      onPressed: () async {
-                        final clip =
-                            await Clipboard.getData(Clipboard.kTextPlain);
-                        final text = clip?.text?.trim();
-                        if (text != null && text.isNotEmpty) {
-                          redirectCtrl.text = text;
-                        }
-                      },
-                    ),
-                  ),
-                ),
               ],
             ),
           ),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
+            onPressed: () => Navigator.of(ctx).pop(false),
             child: const Text('Cancel'),
           ),
-          OutlinedButton.icon(
-            onPressed: () => Navigator.of(ctx).pop('complete_url'),
-            icon: const Icon(Icons.link_rounded, size: 17),
-            label: const Text('Complete with URL'),
-          ),
           FilledButton.icon(
-            onPressed: () => Navigator.of(ctx).pop('signin'),
+            onPressed: () => Navigator.of(ctx).pop(true),
             icon: const Icon(Icons.login_rounded, size: 17),
-            label: const Text('Sign in'),
+            label: const Text('Sign in with Google'),
           ),
         ],
       ),
@@ -132,23 +101,13 @@ class Sidebar extends StatelessWidget {
 
     final clientId = idCtrl.text.trim();
     final clientSecret = secretCtrl.text.trim();
-    final redirectUrl = redirectCtrl.text.trim();
     idCtrl.dispose();
     secretCtrl.dispose();
-    redirectCtrl.dispose();
 
-    if (clientId.isEmpty || clientSecret.isEmpty) return;
-
-    if (action == 'signin') {
+    if (confirmed == true && clientId.isNotEmpty && clientSecret.isNotEmpty) {
       await cubit.connectGoogleDrive(
         clientId: clientId,
         clientSecret: clientSecret,
-      );
-    } else if (action == 'complete_url' && redirectUrl.isNotEmpty) {
-      await cubit.completeGoogleDriveSignInFromUrl(
-        clientId: clientId,
-        clientSecret: clientSecret,
-        redirectUrl: redirectUrl,
       );
     }
   }
@@ -454,11 +413,15 @@ class Sidebar extends StatelessWidget {
                           )
                         : InkWell(
                             borderRadius: BorderRadius.circular(8),
-                            onTap: () => _showConnectGoogleDriveDialog(context),
+                            onTap: state.isSyncing
+                                ? null
+                                : () => _handleConnectGoogleDrive(context),
                             child: Row(
                               children: [
                                 Icon(
-                                  Icons.add_to_drive_rounded,
+                                  state.isSyncing
+                                      ? Icons.sync_rounded
+                                      : Icons.add_to_drive_rounded,
                                   size: 19,
                                   color: scheme.primary,
                                 ),
@@ -467,15 +430,17 @@ class Sidebar extends StatelessWidget {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      const Text(
-                                        'Connect Google Drive',
-                                        style: TextStyle(
+                                      Text(
+                                        state.isSyncing
+                                            ? 'Signing in...'
+                                            : 'Sign in with Google',
+                                        style: const TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w600,
                                         ),
                                       ),
                                       Text(
-                                        'Online sync via Drive API',
+                                        'Sync links with Google Drive',
                                         style: TextStyle(
                                           fontSize: 10.5,
                                           color: scheme.onSurfaceVariant,

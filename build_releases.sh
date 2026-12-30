@@ -94,14 +94,24 @@ dart run flutter_launcher_icons
 # 5. Prepare release output folder
 mkdir -p release
 
-# 6. Build macOS Release .app
+# 6. Build macOS Release .app (optionally reads .env.gdrive for one-tap desktop OAuth)
 echo "==> Building macOS Release app..."
+DART_DEFINES=()
+if [ -f ".env.gdrive" ]; then
+  # shellcheck disable=SC1091
+  source ".env.gdrive"
+  if [ -n "${GDRIVE_CLIENT_ID:-}" ] && [ -n "${GDRIVE_CLIENT_SECRET:-}" ]; then
+    echo "    Loaded desktop OAuth credentials from .env.gdrive"
+    DART_DEFINES+=("--dart-define=GDRIVE_CLIENT_ID=${GDRIVE_CLIENT_ID}")
+    DART_DEFINES+=("--dart-define=GDRIVE_CLIENT_SECRET=${GDRIVE_CLIENT_SECRET}")
+  fi
+fi
 (cd macos && pod install)
-flutter build macos --release
+flutter build macos --release "${DART_DEFINES[@]}"
 
-rm -rf release/LinkVault.app
-cp -R "build/macos/Build/Products/Release/link_vault.app" "release/LinkVault.app"
-echo "    Saved: release/LinkVault.app"
+rm -rf "release/LinkVault.app" "release/Link vault.app"
+cp -R "build/macos/Build/Products/Release/link_vault.app" "release/Link vault.app"
+echo "    Saved: release/Link vault.app"
 
 # 7. Build Android Release APK
 echo "==> Building Android Release APK..."

@@ -307,22 +307,12 @@ class LinksCubit extends Cubit<LinksState> {
 
   // ===================== GOOGLE DRIVE ONLINE SYNC =====================
 
-  Future<void> connectGoogleDrive({
-    required String clientId,
-    required String clientSecret,
-  }) async {
-    emit(
-      state.copyWith(
-        isSyncing: true,
-        savedClientId: clientId.trim(),
-        savedClientSecret: clientSecret.trim(),
-      ),
-    );
+  bool get supportsOneTapGoogleDrive => _driveSyncService.supportsOneTapSignIn;
+
+  Future<void> connectGoogleDriveOneTap() async {
+    emit(state.copyWith(isSyncing: true));
     try {
-      final auth = await _driveSyncService.signIn(
-        clientId: clientId,
-        clientSecret: clientSecret,
-      );
+      final auth = await _driveSyncService.signInOneTap();
       emit(
         state.copyWith(
           isSyncing: false,
@@ -339,10 +329,9 @@ class LinksCubit extends Cubit<LinksState> {
     }
   }
 
-  Future<void> completeGoogleDriveSignInFromUrl({
+  Future<void> connectGoogleDrive({
     required String clientId,
     required String clientSecret,
-    required String redirectUrl,
   }) async {
     emit(
       state.copyWith(
@@ -352,10 +341,9 @@ class LinksCubit extends Cubit<LinksState> {
       ),
     );
     try {
-      final auth = await _driveSyncService.completeSignInFromRedirectUrl(
+      final auth = await _driveSyncService.signIn(
         clientId: clientId,
         clientSecret: clientSecret,
-        redirectUrl: redirectUrl,
       );
       emit(
         state.copyWith(

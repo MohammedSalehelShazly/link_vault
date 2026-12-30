@@ -65,7 +65,7 @@ class LinkVaultApp extends StatelessWidget {
         buildWhen: (prev, curr) => prev.isDarkMode != curr.isDarkMode,
         builder: (context, state) {
           return MaterialApp(
-            title: 'LinkVault',
+            title: 'Link vault',
             debugShowCheckedModeBanner: false,
             theme: AppTheme.light(),
             darkTheme: AppTheme.dark(),

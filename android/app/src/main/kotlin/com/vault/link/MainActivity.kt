@@ -1,4 +1,4 @@
-package com.example.link_vault
+package com.vault.link
 
 import io.flutter.embedding.android.FlutterActivity
 
