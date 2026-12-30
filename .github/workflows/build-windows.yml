@@ -1,0 +1,72 @@
+name: Build Windows Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Ensure Windows platform files exist
+        shell: pwsh
+        run: |
+          if (!(Test-Path "windows")) {
+            flutter create --platforms=windows --project-name link_vault .
+          }
+
+      - name: Set Windows app title to Link vault
+        shell: pwsh
+        run: |
+          $mainCpp = "windows/runner/main.cpp"
+          if (Test-Path $mainCpp) {
+            (Get-Content $mainCpp) -replace 'L"link_vault"', 'L"Link vault"' | Set-Content $mainCpp
+          }
+          $rcFile = "windows/runner/Runner.rc"
+          if (Test-Path $rcFile) {
+            (Get-Content $rcFile) `
+              -replace 'VALUE "FileDescription", "link_vault"', 'VALUE "FileDescription", "Link vault"' `
+              -replace 'VALUE "ProductName", "link_vault"', 'VALUE "ProductName", "Link vault"' |
+              Set-Content $rcFile
+          }
+
+      - name: Install dependencies & generate Windows icon
+        run: |
+          flutter pub get
+          dart run flutter_launcher_icons
+
+      - name: Build Windows Release
+        shell: pwsh
+        env:
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+        run: |
+          $defines = @()
+          if ($env:GDRIVE_CLIENT_ID -and $env:GDRIVE_CLIENT_SECRET) {
+            $defines += "--dart-define=GDRIVE_CLIENT_ID=$($env:GDRIVE_CLIENT_ID)"
+            $defines += "--dart-define=GDRIVE_CLIENT_SECRET=$($env:GDRIVE_CLIENT_SECRET)"
+          }
+          flutter build windows --release @defines
+
+      - name: Package Windows Release ZIP
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "Link-vault-windows.zip" -Force
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Link-vault-windows
+          path: Link-vault-windows.zip
