@@ -364,36 +364,63 @@ class LinkPreviewService {
     Uri uri,
   ) async {
     final base = workerBaseUrl.trim();
-    if (base.isEmpty) {
-      return LinkPreviewResult(
-        normalizedUrl: normalizedUrl,
-        title: uri.host.replaceFirst(RegExp(r'^www\.'), ''),
-        description: '',
-      );
+
+    // 1. Primary on Web: Cloudflare Worker (when PREVIEW_WORKER_URL is set)
+    if (base.isNotEmpty) {
+      try {
+        final cleanBase =
+            base.endsWith('/') ? base.substring(0, base.length - 1) : base;
+        final baseUri = Uri.parse(cleanBase);
+        final endpoint = baseUri.replace(
+          path: '/preview',
+          queryParameters: {'url': normalizedUrl},
+        );
+
+        final res = await _dio.get<Map<String, dynamic>>(endpoint.toString());
+        final data = res.data;
+        if (data != null) {
+          final title = (data['title'] as String?)?.trim() ?? '';
+          final description = (data['description'] as String?)?.trim() ?? '';
+          final imageUrl = (data['imageUrl'] as String?)?.trim();
+          return LinkPreviewResult(
+            normalizedUrl: normalizedUrl,
+            title: title.isNotEmpty
+                ? title
+                : uri.host.replaceFirst(RegExp(r'^www\.'), ''),
+            description: description,
+            imageUrl:
+                (imageUrl != null && imageUrl.isNotEmpty) ? imageUrl : null,
+          );
+        }
+      } catch (_) {
+        // Fall through to Microlink fallback
+      }
     }
 
+    // 2. Fallback for local Web debug (`flutter run -d chrome` without --dart-define)
+    //    or if the Worker is temporarily unreachable.
     try {
-      final cleanBase =
-          base.endsWith('/') ? base.substring(0, base.length - 1) : base;
-      final baseUri = Uri.parse(cleanBase);
-      final endpoint = baseUri.replace(
-        path: '/preview',
-        queryParameters: {'url': normalizedUrl},
-      );
-
-      final res = await _dio.get<Map<String, dynamic>>(endpoint.toString());
-      final data = res.data;
-      if (data != null) {
+      final microlinkUri = Uri.https('api.microlink.io', '/', {
+        'url': normalizedUrl,
+      });
+      final res = await _dio.get<Map<String, dynamic>>(microlinkUri.toString());
+      final data = res.data?['data'];
+      if (data is Map) {
         final title = (data['title'] as String?)?.trim() ?? '';
         final description = (data['description'] as String?)?.trim() ?? '';
-        final imageUrl = (data['imageUrl'] as String?)?.trim();
+        final imageMap = data['image'];
+        final logoMap = data['logo'];
+        final imageUrl = (imageMap is Map ? imageMap['url'] as String? : null) ??
+            (logoMap is Map ? logoMap['url'] as String? : null);
         return LinkPreviewResult(
           normalizedUrl: normalizedUrl,
           title: title.isNotEmpty
               ? title
               : uri.host.replaceFirst(RegExp(r'^www\.'), ''),
           description: description,
-          imageUrl: (imageUrl != null && imageUrl.isNotEmpty) ? imageUrl : null,
+          imageUrl: (imageUrl != null && imageUrl.trim().isNotEmpty)
+              ? imageUrl.trim()
+              : null,
         );
       }
     } catch (_) {

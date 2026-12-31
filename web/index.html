@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Save, organize, and sync your links with rich previews, categories, tags, and direct Google Drive sync.">
+
+  <!-- Open Graph / Social Share Preview -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Link vault">
+  <meta property="og:description" content="Save, organize, and sync your links with rich previews, categories, tags, and direct Google Drive sync.">
+  <meta property="og:image" content="icons/Icon-512.png">
+
+  <!-- Twitter / X Preview -->
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="Link vault">
+  <meta name="twitter:description" content="Save, organize, and sync your links with rich previews, categories, tags, and direct Google Drive sync.">
+  <meta name="twitter:image" content="icons/Icon-512.png">
+
+  <!-- iOS PWA meta tags -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Link vault">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <link rel="icon" type="image/png" href="favicon.png">
+  <title>Link vault</title>
+  <link rel="manifest" href="manifest.json">
+
+  <style>
+    :root {
+      --lv-bg: #f8fafc;
+      --lv-text: #0f172a;
+      --lv-sub: #64748b;
+      --lv-ring-track: rgba(43, 47, 152, 0.14);
+      --lv-accent: #4f46e5;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --lv-bg: #0b1120;
+        --lv-text: #f8fafc;
+        --lv-sub: #94a3b8;
+        --lv-ring-track: rgba(129, 140, 248, 0.18);
+        --lv-accent: #818cf8;
+      }
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: var(--lv-bg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+
+    #lv-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background-color: var(--lv-bg);
+      transition: opacity 0.35s ease, visibility 0.35s ease;
+    }
+
+    #lv-splash.lv-hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .lv-logo-wrap {
+      position: relative;
+      width: 84px;
+      height: 84px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 18px;
+    }
+
+    .lv-ring {
+      position: absolute;
+      inset: -8px;
+      border-radius: 50%;
+      border: 3px solid var(--lv-ring-track);
+      border-top-color: var(--lv-accent);
+      animation: lv-spin 0.9s cubic-bezier(0.55, 0.15, 0.45, 0.85) infinite;
+    }
+
+    .lv-logo {
+      width: 68px;
+      height: 68px;
+      border-radius: 16px;
+      animation: lv-pulse 1.8s ease-in-out infinite;
+    }
+
+    .lv-title {
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--lv-text);
+      letter-spacing: -0.02em;
+      margin: 0 0 6px 0;
+    }
+
+    .lv-subtitle {
+      font-size: 13px;
+      color: var(--lv-sub);
+      margin: 0;
+    }
+
+    @keyframes lv-spin {
+      to { transform: rotate(360deg); }
+    }
+
+    @keyframes lv-pulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(0.95); }
+    }
+  </style>
+</head>
+<body>
+  <div id="lv-splash" aria-label="Loading Link vault">
+    <div class="lv-logo-wrap">
+      <div class="lv-ring"></div>
+      <img class="lv-logo" src="favicon.png" alt="Link vault">
+    </div>
+    <h1 class="lv-title">Link vault</h1>
+    <p class="lv-subtitle">Loading your links...</p>
+  </div>
+
+  <script>
+    window.addEventListener('flutter-first-frame', function () {
+      var splash = document.getElementById('lv-splash');
+      if (splash) {
+        splash.classList.add('lv-hidden');
+        setTimeout(function () { splash.remove(); }, 400);
+      }
+    });
+  </script>
+
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

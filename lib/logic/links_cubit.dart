@@ -273,9 +273,9 @@ class LinksCubit extends Cubit<LinksState> {
   Future<void> loadLinks() async {
     emit(state.copyWith(isLoading: true));
     try {
+      // 1. Load local data immediately so the UI never waits on network/auth
       final links = await _db.getAllLinks();
       _syncConfig = await _syncService.loadConfig();
-      final driveAuth = await _driveSyncService.loadAuth();
 
       emit(
         state.copyWith(
@@ -283,6 +283,13 @@ class LinksCubit extends Cubit<LinksState> {
           isLoading: false,
           syncFilePath: _syncConfig.syncFilePath,
           lastSyncedAt: _syncConfig.lastSyncedAt,
+        ),
+      );
+
+      // 2. Restore Google Drive session & sync in the background (non-blocking)
+      final driveAuth = await _driveSyncService.loadAuth();
+      emit(
+        state.copyWith(
           isGoogleDriveConnected: driveAuth.isConnected,
           googleDriveEmail: driveAuth.userEmail,
           googleDriveLastSyncedAt: driveAuth.lastSyncedAt,
@@ -291,12 +298,10 @@ class LinksCubit extends Cubit<LinksState> {
         ),
       );
 
-      // Auto-sync online with Google Drive on launch
       if (driveAuth.isConnected) {
         await syncWithGoogleDrive(silentIfNoChanges: true);
       }
 
-      // Auto-sync with local JSON file if also configured
       if (_syncConfig.syncFilePath != null &&
           _syncConfig.syncFilePath!.isNotEmpty) {
         await syncWithLinkedJson(silentIfNoChanges: true);

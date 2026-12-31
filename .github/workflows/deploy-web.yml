@@ -29,16 +29,10 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Ensure Web platform files exist
+      - name: Ensure Web platform icons exist
         run: |
-          if [ ! -d "web" ]; then
+          if [ ! -f "web/index.html" ]; then
             flutter create --platforms=web --project-name link_vault .
-          fi
-
-      - name: Set Web title & favicon
-        run: |
-          if [ -f "web/index.html" ]; then
-            sed -i 's/<title>link_vault<\/title>/<title>Link vault<\/title>/g' web/index.html
           fi
           if [ -f "assets/icon/app_icon.png" ]; then
             cp assets/icon/app_icon.png web/favicon.png

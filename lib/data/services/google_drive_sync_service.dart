@@ -162,24 +162,57 @@ class GoogleDriveSyncService {
       _auth = const GoogleDriveAuthState();
     }
 
-    if (isAndroidNative || (kIsWeb && hasWebClientId)) {
+    // Only attempt silent Google Sign-In restore if the user previously connected.
+    // This avoids a 10-12s GIS timeout on Web when visiting signed-out.
+    if (_auth.isNativeGoogleSignIn &&
+        (isAndroidNative || (kIsWeb && hasWebClientId))) {
       try {
-        final account = await _googleSignIn.signInSilently();
+        final account = await _googleSignIn
+            .signInSilently()
+            .timeout(const Duration(seconds: 4));
         if (account != null) {
-          final auth = await account.authentication;
+          final token = await _extractTokenFromAccount(account);
           _auth = _auth.copyWith(
-            accessToken: auth.accessToken,
+            accessToken: token ?? _auth.accessToken,
+            tokenExpiry: token != null
+                ? DateTime.now().add(const Duration(minutes: 50))
+                : _auth.tokenExpiry,
             userEmail: account.email,
             isNativeGoogleSignIn: true,
           );
           await _saveAuth();
-        } else if (_auth.isNativeGoogleSignIn) {
-          _auth = _auth.copyWith(isNativeGoogleSignIn: false, accessToken: '');
+        } else {
+          _auth = _auth.copyWith(
+            isNativeGoogleSignIn: false,
+            accessToken: '',
+          );
         }
       } catch (_) {}
     }
 
     return _auth;
+  }
+
+  Future<String?> _extractTokenFromAccount(GoogleSignInAccount account) async {
+    try {
+      final auth = await account.authentication;
+      if (auth.accessToken != null && auth.accessToken!.isNotEmpty) {
+        return auth.accessToken;
+      }
+    } catch (_) {}
+
+    // Fallback for Flutter Web (GIS) where authHeaders carries the Bearer token
+    // even when authentication.accessToken is null.
+    try {
+      final headers = await account.authHeaders;
+      final rawAuth = headers['Authorization'] ?? headers['authorization'];
+      if (rawAuth != null && rawAuth.startsWith('Bearer ')) {
+        final token = rawAuth.substring(7).trim();
+        if (token.isNotEmpty) return token;
+      }
+    } catch (_) {}
+
+    return null;
   }
 
   Future<void> _saveAuth() async {
@@ -238,20 +271,23 @@ class GoogleDriveSyncService {
       throw Exception('Google sign-in cancelled.');
     }
 
+    var token = await _extractTokenFromAccount(account);
     final granted = await _googleSignIn.requestScopes(<String>[_driveScope]);
     if (!granted) {
       throw Exception('Google Drive permission was not granted.');
     }
 
-    final auth = await account.authentication;
-    final token = auth.accessToken;
+    final refreshedAccount = _googleSignIn.currentUser ?? account;
+    token = await _extractTokenFromAccount(refreshedAccount) ?? token;
+
     if (token == null || token.isEmpty) {
       throw Exception('Failed to obtain Google access token.');
     }
 
     _auth = GoogleDriveAuthState(
       accessToken: token,
-      userEmail: account.email,
+      tokenExpiry: DateTime.now().add(const Duration(minutes: 50)),
+      userEmail: refreshedAccount.email,
       driveFolderId: _auth.driveFolderId,
       driveFileId: _auth.driveFileId,
       lastSyncedAt: _auth.lastSyncedAt,
@@ -360,17 +396,40 @@ class GoogleDriveSyncService {
     }
 
     if ((isAndroidNative || kIsWeb) && _auth.isNativeGoogleSignIn) {
+      final expiry = _auth.tokenExpiry;
+      final cachedStillValid = _auth.accessToken != null &&
+          _auth.accessToken!.isNotEmpty &&
+          expiry != null &&
+          DateTime.now().isBefore(expiry.subtract(const Duration(seconds: 60)));
+      if (cachedStillValid) {
+        return _auth.accessToken!;
+      }
+
       var account = _googleSignIn.currentUser;
-      account ??= await _googleSignIn.signInSilently();
+      account ??= await _googleSignIn
+          .signInSilently()
+          .timeout(const Duration(seconds: 6), onTimeout: () => null);
       if (account == null) {
         throw Exception('Google Drive session expired. Please sign in again.');
       }
-      final auth = await account.authentication;
-      final token = auth.accessToken;
+
+      var token = await _extractTokenFromAccount(account);
+      if (token == null || token.isEmpty) {
+        final granted = await _googleSignIn.requestScopes(<String>[_driveScope]);
+        if (granted) {
+          final current = _googleSignIn.currentUser ?? account;
+          token = await _extractTokenFromAccount(current);
+        }
+      }
       if (token == null || token.isEmpty) {
         throw Exception('Failed to refresh Google Drive access token.');
       }
-      _auth = _auth.copyWith(accessToken: token, userEmail: account.email);
+      _auth = _auth.copyWith(
+        accessToken: token,
+        tokenExpiry: DateTime.now().add(const Duration(minutes: 50)),
+        userEmail: account.email,
+      );
+      await _saveAuth();
       return token;
     }
 
