@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../data/models/link_item.dart';
 import '../../data/services/link_preview_service.dart';
 import '../../logic/links_cubit.dart';
+import 'smart_taxonomy_fields.dart';
 import 'thumbnail_view.dart';
 
 class AddEditLinkDialog extends StatefulWidget {
@@ -14,11 +15,13 @@ class AddEditLinkDialog extends StatefulWidget {
     super.key,
     required this.previewService,
     required this.existingCategories,
+    required this.existingTags,
     this.existingItem,
   });
 
   final LinkPreviewService previewService;
   final List<String> existingCategories;
+  final List<String> existingTags;
   final LinkItem? existingItem;
 
   @override
@@ -306,17 +309,17 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
           children: [
             OutlinedButton.icon(
               onPressed: _pickLocalImage,
-              icon: const Icon(Icons.upload_file_rounded, size: 16),
+              icon: const Icon(Icons.upload_rounded, size: 16),
               label: const Text('Upload Image', style: TextStyle(fontSize: 12)),
             ),
             OutlinedButton.icon(
               onPressed: _promptCustomImageUrl,
-              icon: const Icon(Icons.image_search_rounded, size: 16),
+              icon: const Icon(Icons.image_rounded, size: 16),
               label: const Text('Image URL', style: TextStyle(fontSize: 12)),
             ),
             TextButton.icon(
               onPressed: _clearThumbnail,
-              icon: const Icon(Icons.hide_image_outlined, size: 16),
+              icon: const Icon(Icons.hide_image_rounded, size: 16),
               label: const Text('Placeholder', style: TextStyle(fontSize: 12)),
             ),
           ],
@@ -512,6 +515,7 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
                         decoration: const InputDecoration(
                           labelText: 'Title',
                           hintText: 'Page title',
+                          prefixIcon: Icon(Icons.title_rounded),
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -524,83 +528,37 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
                         decoration: const InputDecoration(
                           labelText: 'Description',
                           hintText: 'Short summary or notes about this link',
+                          prefixIcon: Icon(Icons.notes_rounded),
                         ),
                       ),
                       const SizedBox(height: 14),
 
-                      // Category
-                      TextFormField(
+                      // Category (scrollable row + popup search above)
+                      SmartCategoryField(
                         controller: _categoryCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Category',
-                          hintText: 'e.g. Development, Design, Articles',
-                          prefixIcon: Icon(Icons.folder_outlined),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: _suggestedCategories.map((cat) {
-                          return ActionChip(
-                            label: Text(
-                              cat,
-                              style: const TextStyle(fontSize: 11.5),
-                            ),
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () {
-                              setState(() => _categoryCtrl.text = cat);
-                            },
-                          );
-                        }).toList(),
+                        categories: _suggestedCategories,
                       ),
                       const SizedBox(height: 16),
 
-                      // Tags
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _tagInputCtrl,
-                              decoration: InputDecoration(
-                                labelText: 'Tags',
-                                hintText: isMobile
-                                    ? 'tag1, tag2'
-                                    : 'Type tag(s) separated by comma and press Enter',
-                                prefixIcon: const Icon(Icons.tag_rounded),
-                              ),
-                              onSubmitted: (_) => _addTagsFromInput(),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          SizedBox(
-                            height: 48,
-                            child: OutlinedButton(
-                              onPressed: _addTagsFromInput,
-                              child: const Text('Add'),
-                            ),
-                          ),
-                        ],
+                      // Tags (scrollable row + popup search above)
+                      SmartTagsField(
+                        controller: _tagInputCtrl,
+                        selectedTags: _tags,
+                        allExistingTags: widget.existingTags,
+                        isMobile: isMobile,
+                        onAddTags: (newTags) {
+                          setState(() {
+                            for (final t in newTags) {
+                              if (!_tags.contains(t)) {
+                                _tags.add(t);
+                              }
+                            }
+                          });
+                        },
+                        onRemoveTag: (tag) {
+                          setState(() => _tags.remove(tag));
+                        },
                       ),
-                      if (_tags.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: _tags.map((tag) {
-                            return InputChip(
-                              label: Text(
-                                '#$tag',
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                              visualDensity: VisualDensity.compact,
-                              onDeleted: () {
-                                setState(() => _tags.remove(tag));
-                              },
-                            );
-                          }).toList(),
-                        ),
-                      ],
                     ],
                   ),
                 ),
@@ -622,7 +580,7 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
                   Flexible(
                     child: FilledButton.icon(
                       onPressed: _isFetching ? null : _submit,
-                      icon: const Icon(Icons.save_rounded, size: 18),
+                      icon: const Icon(Icons.check_rounded, size: 18),
                       label: Text(_isEditing ? 'Save Changes' : 'Save Link'),
                     ),
                   ),

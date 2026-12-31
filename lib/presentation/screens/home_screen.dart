@@ -6,6 +6,7 @@ import '../../data/services/link_preview_service.dart';
 import '../../logic/links_cubit.dart';
 import '../widgets/add_edit_link_dialog.dart';
 import '../widgets/link_card.dart';
+import '../widgets/link_detail_sheet.dart';
 import '../widgets/sidebar.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -34,6 +35,7 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (_) => AddEditLinkDialog(
         previewService: widget.previewService,
         existingCategories: cubit.state.categoriesWithCounts.keys.toList(),
+        existingTags: cubit.state.tagsWithCounts.keys.toList(),
       ),
     );
     if (draft != null && mounted) {
@@ -41,19 +43,24 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _openEditDialog(BuildContext context, LinkItem item) async {
+  Future<void> _openDetailSheet(
+    BuildContext context,
+    LinkItem item, {
+    bool startInEditMode = false,
+  }) async {
     final cubit = context.read<LinksCubit>();
-    final draft = await showDialog<LinkDraft>(
-      context: context,
-      builder: (_) => AddEditLinkDialog(
-        previewService: widget.previewService,
-        existingCategories: cubit.state.categoriesWithCounts.keys.toList(),
-        existingItem: item,
-      ),
+    await showLinkDetailSheet(
+      context,
+      item: item,
+      previewService: widget.previewService,
+      existingCategories: cubit.state.categoriesWithCounts.keys.toList(),
+      existingTags: cubit.state.tagsWithCounts.keys.toList(),
+      startInEditMode: startInEditMode,
+      onSave: (draft) => cubit.updateLink(item, draft),
+      onDelete: () => _confirmDelete(context, item),
+      onCategoryTap: cubit.selectCategory,
+      onTagTap: cubit.selectTag,
     );
-    if (draft != null && mounted) {
-      await cubit.updateLink(item, draft);
-    }
   }
 
   Future<void> _confirmDelete(BuildContext context, LinkItem item) async {
@@ -238,8 +245,13 @@ class _HomeScreenState extends State<HomeScreen> {
                                             key: ValueKey(item.id),
                                             item: item,
                                             isListMode: false,
-                                            onEdit: () =>
-                                                _openEditDialog(context, item),
+                                            onTap: () =>
+                                                _openDetailSheet(context, item),
+                                            onEdit: () => _openDetailSheet(
+                                              context,
+                                              item,
+                                              startInEditMode: true,
+                                            ),
                                             onDelete: () =>
                                                 _confirmDelete(context, item),
                                             onTagTap: cubit.selectTag,
@@ -264,8 +276,15 @@ class _HomeScreenState extends State<HomeScreen> {
                                               key: ValueKey(item.id),
                                               item: item,
                                               isListMode: true,
-                                              onEdit: () =>
-                                                  _openEditDialog(context, item),
+                                              onTap: () => _openDetailSheet(
+                                                context,
+                                                item,
+                                              ),
+                                              onEdit: () => _openDetailSheet(
+                                                context,
+                                                item,
+                                                startInEditMode: true,
+                                              ),
                                               onDelete: () =>
                                                   _confirmDelete(context, item),
                                               onTagTap: cubit.selectTag,
@@ -354,7 +373,9 @@ class _HomeScreenState extends State<HomeScreen> {
       tooltip: state.isGridView ? 'Switch to List view' : 'Switch to Grid view',
       onPressed: cubit.toggleViewMode,
       icon: Icon(
-        state.isGridView ? Icons.view_list_rounded : Icons.grid_view_rounded,
+        state.isGridView
+            ? Icons.view_agenda_rounded
+            : Icons.auto_awesome_mosaic_rounded,
         size: 20,
       ),
     );
@@ -389,7 +410,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         state.selectedCategory ??
                             (state.selectedTag != null
                                 ? '#${state.selectedTag}'
-                                : 'LinkVault'),
+                                : 'Link vault'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -531,13 +552,13 @@ class _EmptyState extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              hasFilters ? Icons.search_off_rounded : Icons.bookmarks_outlined,
+              hasFilters ? Icons.search_off_rounded : Icons.bookmarks_rounded,
               size: 56,
               color: scheme.onSurfaceVariant.withAlpha(140),
             ),
             const SizedBox(height: 14),
             Text(
-              hasFilters ? 'No matching links found' : 'Your LinkVault is empty',
+              hasFilters ? 'No matching links found' : 'Your Link vault is empty',
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
             ),

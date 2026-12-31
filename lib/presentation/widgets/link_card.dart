@@ -10,6 +10,7 @@ class LinkCard extends StatefulWidget {
     super.key,
     required this.item,
     required this.isListMode,
+    required this.onTap,
     required this.onEdit,
     required this.onDelete,
     required this.onTagTap,
@@ -18,6 +19,7 @@ class LinkCard extends StatefulWidget {
 
   final LinkItem item;
   final bool isListMode;
+  final VoidCallback onTap;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final ValueChanged<String> onTagTap;
@@ -96,9 +98,9 @@ class _LinkCardState extends State<LinkCard> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Adaptive full-image preview header (WhatsApp style)
+        // Adaptive full-image preview header
         InkWell(
-          onTap: _openUrl,
+          onTap: widget.onTap,
           child: Stack(
             children: [
               ThumbnailView(
@@ -125,7 +127,7 @@ class _LinkCardState extends State<LinkCard> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       const Icon(
-                        Icons.link_rounded,
+                        Icons.language_rounded,
                         size: 12,
                         color: Colors.white70,
                       ),
@@ -167,15 +169,15 @@ class _LinkCardState extends State<LinkCard> {
         ),
 
         // Content body (natural height, auto RTL/LTR)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              InkWell(
-                onTap: _openUrl,
-                child: Text(
+        InkWell(
+          onTap: widget.onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
                   widget.item.title,
                   textDirection: titleDir,
                   maxLines: 3,
@@ -186,39 +188,39 @@ class _LinkCardState extends State<LinkCard> {
                     height: 1.3,
                   ),
                 ),
-              ),
-              if (widget.item.description.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text(
-                  widget.item.description,
-                  textDirection: descDir,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: scheme.onSurfaceVariant,
-                    height: 1.4,
+                if (widget.item.description.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    widget.item.description,
+                    textDirection: descDir,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: scheme.onSurfaceVariant,
+                      height: 1.4,
+                    ),
                   ),
+                ],
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 5,
+                  children: [
+                    _CategoryPill(
+                      label: widget.item.category,
+                      onTap: () => widget.onCategoryTap(widget.item.category),
+                    ),
+                    ...widget.item.tags.take(4).map(
+                          (tag) => _TagPill(
+                            tag: tag,
+                            onTap: () => widget.onTagTap(tag),
+                          ),
+                        ),
+                  ],
                 ),
               ],
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 5,
-                children: [
-                  _CategoryPill(
-                    label: widget.item.category,
-                    onTap: () => widget.onCategoryTap(widget.item.category),
-                  ),
-                  ...widget.item.tags.take(4).map(
-                        (tag) => _TagPill(
-                          tag: tag,
-                          onTap: () => widget.onTagTap(tag),
-                        ),
-                      ),
-                ],
-              ),
-            ],
+            ),
           ),
         ),
 
@@ -246,12 +248,12 @@ class _LinkCardState extends State<LinkCard> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  InkWell(
-                    onTap: _openUrl,
-                    child: Container(
+              InkWell(
+                onTap: widget.onTap,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
                       width: 104,
                       height: 104,
                       color: backdrop,
@@ -262,16 +264,13 @@ class _LinkCardState extends State<LinkCard> {
                         fit: BoxFit.contain,
                       ),
                     ),
-                  ),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          InkWell(
-                            onTap: _openUrl,
-                            child: Text(
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
                               widget.item.title,
                               textDirection: titleDir,
                               maxLines: 2,
@@ -282,54 +281,55 @@ class _LinkCardState extends State<LinkCard> {
                                 height: 1.25,
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            widget.item.domain,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: scheme.primary,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          if (widget.item.description.isNotEmpty) ...[
                             const SizedBox(height: 4),
                             Text(
-                              widget.item.description,
-                              textDirection: descDir,
-                              maxLines: 2,
+                              widget.item.domain,
+                              maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 12,
-                                color: scheme.onSurfaceVariant,
+                                fontSize: 11,
+                                color: scheme.primary,
+                                fontWeight: FontWeight.w500,
                               ),
                             ),
-                          ],
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 5,
-                            runSpacing: 4,
-                            children: [
-                              _CategoryPill(
-                                label: widget.item.category,
-                                onTap: () =>
-                                    widget.onCategoryTap(widget.item.category),
+                            if (widget.item.description.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                widget.item.description,
+                                textDirection: descDir,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: scheme.onSurfaceVariant,
+                                ),
                               ),
-                              ...widget.item.tags.take(2).map(
-                                    (tag) => _TagPill(
-                                      tag: tag,
-                                      onTap: () => widget.onTagTap(tag),
-                                    ),
-                                  ),
                             ],
-                          ),
-                        ],
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 5,
+                              runSpacing: 4,
+                              children: [
+                                _CategoryPill(
+                                  label: widget.item.category,
+                                  onTap: () => widget.onCategoryTap(
+                                    widget.item.category,
+                                  ),
+                                ),
+                                ...widget.item.tags.take(2).map(
+                                      (tag) => _TagPill(
+                                        tag: tag,
+                                        onTap: () => widget.onTagTap(tag),
+                                      ),
+                                    ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
               const Divider(height: 1),
               _buildActionBar(scheme),
@@ -343,7 +343,7 @@ class _LinkCardState extends State<LinkCard> {
           child: Row(
             children: [
               InkWell(
-                onTap: _openUrl,
+                onTap: widget.onTap,
                 child: Container(
                   width: 190,
                   height: 126,
@@ -357,16 +357,16 @@ class _LinkCardState extends State<LinkCard> {
                 ),
               ),
               Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: InkWell(
-                              onTap: _openUrl,
+                child: InkWell(
+                  onTap: widget.onTap,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
                               child: Text(
                                 widget.item.title,
                                 textDirection: titleDir,
@@ -378,49 +378,49 @@ class _LinkCardState extends State<LinkCard> {
                                 ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            widget.item.domain,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        widget.item.description.isEmpty
-                            ? widget.item.url
-                            : widget.item.description,
-                        textDirection: descDir,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const Spacer(),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          _CategoryPill(
-                            label: widget.item.category,
-                            onTap: () =>
-                                widget.onCategoryTap(widget.item.category),
-                          ),
-                          ...widget.item.tags.take(5).map(
-                                (tag) => _TagPill(
-                                  tag: tag,
-                                  onTap: () => widget.onTagTap(tag),
-                                ),
+                            const SizedBox(width: 8),
+                            Text(
+                              widget.item.domain,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: scheme.onSurfaceVariant,
                               ),
-                        ],
-                      ),
-                    ],
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          widget.item.description.isEmpty
+                              ? widget.item.url
+                              : widget.item.description,
+                          textDirection: descDir,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const Spacer(),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            _CategoryPill(
+                              label: widget.item.category,
+                              onTap: () =>
+                                  widget.onCategoryTap(widget.item.category),
+                            ),
+                            ...widget.item.tags.take(5).map(
+                                  (tag) => _TagPill(
+                                    tag: tag,
+                                    onTap: () => widget.onTagTap(tag),
+                                  ),
+                                ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -437,12 +437,12 @@ class _LinkCardState extends State<LinkCard> {
                     IconButton(
                       tooltip: 'Copy link',
                       onPressed: _copyUrl,
-                      icon: const Icon(Icons.copy_rounded, size: 18),
+                      icon: const Icon(Icons.content_copy_rounded, size: 18),
                     ),
                     IconButton(
                       tooltip: 'Edit',
                       onPressed: widget.onEdit,
-                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      icon: const Icon(Icons.edit_rounded, size: 18),
                     ),
                     IconButton(
                       tooltip: 'Delete',
@@ -476,13 +476,13 @@ class _LinkCardState extends State<LinkCard> {
           IconButton(
             tooltip: 'Copy link',
             onPressed: _copyUrl,
-            icon: const Icon(Icons.copy_rounded, size: 17),
+            icon: const Icon(Icons.content_copy_rounded, size: 17),
           ),
           const Spacer(),
           IconButton(
             tooltip: 'Edit',
             onPressed: widget.onEdit,
-            icon: const Icon(Icons.edit_outlined, size: 17),
+            icon: const Icon(Icons.edit_rounded, size: 17),
           ),
           IconButton(
             tooltip: 'Delete',

@@ -155,7 +155,7 @@ class Sidebar extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Text(
-                              'LinkVault',
+                              'Link vault',
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,
@@ -176,9 +176,9 @@ class Sidebar extends StatelessWidget {
                         onPressed: cubit.toggleTheme,
                         icon: Icon(
                           state.isDarkMode
-                              ? Icons.light_mode_outlined
-                              : Icons.dark_mode_outlined,
-                          size: 19,
+                              ? Icons.wb_sunny_rounded
+                              : Icons.dark_mode_rounded,
+                          size: 20,
                         ),
                       ),
                       if (isDrawer)
@@ -201,7 +201,7 @@ class Sidebar extends StatelessWidget {
                     ),
                     children: [
                       _NavTile(
-                        icon: Icons.grid_view_rounded,
+                        icon: Icons.auto_awesome_mosaic_rounded,
                         label: 'All Links',
                         count: state.allLinks.length,
                         selected: state.selectedCategory == null &&
@@ -244,7 +244,7 @@ class Sidebar extends StatelessWidget {
                       else
                         ...categories.entries.map(
                           (entry) => _NavTile(
-                            icon: Icons.folder_outlined,
+                            icon: Icons.folder_rounded,
                             label: entry.key,
                             count: entry.value,
                             selected: state.selectedCategory == entry.key,
@@ -322,12 +322,12 @@ class Sidebar extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
                   child: Container(
-                    padding: const EdgeInsets.all(10),
+                    padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: state.isGoogleDriveConnected
-                          ? scheme.primaryContainer.withAlpha(95)
+                          ? scheme.primaryContainer.withAlpha(85)
                           : scheme.surfaceContainerHighest.withAlpha(110),
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(12),
                       border: Border.all(
                         color: state.isGoogleDriveConnected
                             ? scheme.primary.withAlpha(100)
@@ -336,75 +336,123 @@ class Sidebar extends StatelessWidget {
                     ),
                     child: state.isGoogleDriveConnected
                         ? Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               Row(
                                 children: [
-                                  Icon(
-                                    state.isSyncing
-                                        ? Icons.sync_rounded
-                                        : Icons.cloud_done_rounded,
-                                    size: 16,
-                                    color: scheme.primary,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      state.googleDriveEmail ?? 'Google Drive',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                  Container(
+                                    padding: const EdgeInsets.all(6),
+                                    decoration: BoxDecoration(
+                                      color: scheme.primary.withAlpha(28),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Icon(
+                                      state.isSyncing
+                                          ? Icons.cloud_sync_rounded
+                                          : Icons.cloud_done_rounded,
+                                      size: 18,
+                                      color: scheme.primary,
                                     ),
                                   ),
-                                  InkWell(
-                                    onTap: state.isSyncing
-                                        ? null
-                                        : cubit.disconnectGoogleDrive,
-                                    borderRadius: BorderRadius.circular(4),
-                                    child: Tooltip(
-                                      message: 'Disconnect Google Drive',
-                                      child: Icon(
-                                        Icons.logout_rounded,
-                                        size: 15,
-                                        color: scheme.onSurfaceVariant,
-                                      ),
+                                  const SizedBox(width: 9),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          state.googleDriveEmail ??
+                                              'Google Drive',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 1),
+                                        Text(
+                                          state.isSyncing
+                                              ? 'Syncing online...'
+                                              : 'Drive • ${_formatSyncTime(state.googleDriveLastSyncedAt)}',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 4),
+                              const SizedBox(height: 10),
                               Row(
                                 children: [
                                   Expanded(
-                                    child: Text(
-                                      state.isSyncing
-                                          ? 'Syncing online...'
-                                          : 'Drive • ${_formatSyncTime(state.googleDriveLastSyncedAt)}',
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        color: scheme.onSurfaceVariant,
+                                    child: SizedBox(
+                                      height: 36,
+                                      child: FilledButton.tonalIcon(
+                                        onPressed: state.isSyncing
+                                            ? null
+                                            : () => cubit.syncWithGoogleDrive(),
+                                        icon: state.isSyncing
+                                            ? const SizedBox(
+                                                width: 14,
+                                                height: 14,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                ),
+                                              )
+                                            : const Icon(
+                                                Icons.cloud_sync_rounded,
+                                                size: 16,
+                                              ),
+                                        label: const Text(
+                                          'Sync',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        style: FilledButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
-                                  TextButton(
-                                    onPressed: state.isSyncing
-                                        ? null
-                                        : () => cubit.syncWithGoogleDrive(),
-                                    style: TextButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 2,
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: SizedBox(
+                                      height: 36,
+                                      child: OutlinedButton.icon(
+                                        onPressed: state.isSyncing
+                                            ? null
+                                            : cubit.disconnectGoogleDrive,
+                                        icon: Icon(
+                                          Icons.logout_rounded,
+                                          size: 16,
+                                          color: scheme.error,
+                                        ),
+                                        label: Text(
+                                          'Sign out',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: scheme.error,
+                                          ),
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                          ),
+                                          side: BorderSide(
+                                            color: scheme.error.withAlpha(110),
+                                          ),
+                                        ),
                                       ),
-                                      minimumSize: Size.zero,
-                                      tapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                    ),
-                                    child: const Text(
-                                      'Sync',
-                                      style: TextStyle(fontSize: 11.5),
                                     ),
                                   ),
                                 ],
@@ -416,41 +464,55 @@ class Sidebar extends StatelessWidget {
                             onTap: state.isSyncing
                                 ? null
                                 : () => _handleConnectGoogleDrive(context),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  state.isSyncing
-                                      ? Icons.sync_rounded
-                                      : Icons.add_to_drive_rounded,
-                                  size: 19,
-                                  color: scheme.primary,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        state.isSyncing
-                                            ? 'Signing in...'
-                                            : 'Sign in with Google',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      Text(
-                                        'Sync links with Google Drive',
-                                        style: TextStyle(
-                                          fontSize: 10.5,
-                                          color: scheme.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ],
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 2),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(6),
+                                    decoration: BoxDecoration(
+                                      color: scheme.primary.withAlpha(25),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Icon(
+                                      state.isSyncing
+                                          ? Icons.cloud_sync_rounded
+                                          : Icons.add_to_drive_rounded,
+                                      size: 20,
+                                      color: scheme.primary,
+                                    ),
                                   ),
-                                ),
-                                const Icon(Icons.chevron_right_rounded, size: 17),
-                              ],
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          state.isSyncing
+                                              ? 'Signing in...'
+                                              : 'Sign in with Google',
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Sync links with Google Drive',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: 18,
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                   ),
@@ -464,16 +526,13 @@ class Sidebar extends StatelessWidget {
                       Expanded(
                         child: OutlinedButton.icon(
                           onPressed: state.isBusy ? null : cubit.importBackup,
-                          icon: const Icon(
-                            Icons.file_download_outlined,
-                            size: 16,
-                          ),
+                          icon: const Icon(Icons.download_rounded, size: 17),
                           label: const Text(
                             'Import',
-                            style: TextStyle(fontSize: 12),
+                            style: TextStyle(fontSize: 12.5),
                           ),
                           style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
                           ),
                         ),
                       ),
@@ -481,13 +540,13 @@ class Sidebar extends StatelessWidget {
                       Expanded(
                         child: OutlinedButton.icon(
                           onPressed: state.isBusy ? null : cubit.exportBackup,
-                          icon: const Icon(Icons.file_upload_outlined, size: 16),
+                          icon: const Icon(Icons.upload_rounded, size: 17),
                           label: const Text(
                             'Export',
-                            style: TextStyle(fontSize: 12),
+                            style: TextStyle(fontSize: 12.5),
                           ),
                           style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
                           ),
                         ),
                       ),

@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/platform/platform_io.dart';
@@ -258,6 +259,8 @@ class LinksCubit extends Cubit<LinksState> {
   final GoogleDriveSyncService _driveSyncService;
   final _uuid = const Uuid();
 
+  static const _themePrefKey = 'link_vault_dark_mode_v1';
+
   SyncConfig _syncConfig = const SyncConfig();
 
   void _emitFeedback(String message, {bool isError = false}) {
@@ -273,7 +276,9 @@ class LinksCubit extends Cubit<LinksState> {
   Future<void> loadLinks() async {
     emit(state.copyWith(isLoading: true));
     try {
-      // 1. Load local data immediately so the UI never waits on network/auth
+      // 1. Load saved theme & local data immediately so the UI never waits
+      final prefs = await SharedPreferences.getInstance();
+      final savedDarkMode = prefs.getBool(_themePrefKey);
       final links = await _db.getAllLinks();
       _syncConfig = await _syncService.loadConfig();
 
@@ -281,6 +286,7 @@ class LinksCubit extends Cubit<LinksState> {
         state.copyWith(
           allLinks: links,
           isLoading: false,
+          isDarkMode: savedDarkMode ?? state.isDarkMode,
           syncFilePath: _syncConfig.syncFilePath,
           lastSyncedAt: _syncConfig.lastSyncedAt,
         ),
@@ -886,5 +892,12 @@ class LinksCubit extends Cubit<LinksState> {
 
   void toggleViewMode() => emit(state.copyWith(isGridView: !state.isGridView));
 
-  void toggleTheme() => emit(state.copyWith(isDarkMode: !state.isDarkMode));
+  Future<void> toggleTheme() async {
+    final next = !state.isDarkMode;
+    emit(state.copyWith(isDarkMode: next));
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_themePrefKey, next);
+    } catch (_) {}
+  }
 }
