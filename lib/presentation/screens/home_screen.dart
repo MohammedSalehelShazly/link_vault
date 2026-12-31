@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../data/models/link_item.dart';
@@ -8,6 +9,7 @@ import '../widgets/add_edit_link_dialog.dart';
 import '../widgets/link_card.dart';
 import '../widgets/link_detail_sheet.dart';
 import '../widgets/sidebar.dart';
+import '../widgets/thumbnail_view.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.previewService});
@@ -21,11 +23,38 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final _searchCtrl = TextEditingController();
   final _scaffoldKey = GlobalKey<ScaffoldState>();
+  bool _isReordering = false;
+  List<LinkItem> _reorderingItems = const [];
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _enterReorderMode(List<LinkItem> currentLinks) {
+    if (currentLinks.length < 2) return;
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _isReordering = true;
+      _reorderingItems = List<LinkItem>.from(currentLinks);
+    });
+  }
+
+  void _cancelReorderMode() {
+    setState(() {
+      _isReordering = false;
+      _reorderingItems = const [];
+    });
+  }
+
+  Future<void> _saveReorderMode(LinksCubit cubit) async {
+    final ordered = List<LinkItem>.from(_reorderingItems);
+    setState(() {
+      _isReordering = false;
+      _reorderingItems = const [];
+    });
+    await cubit.saveCustomOrder(ordered);
   }
 
   Future<void> _openAddDialog(BuildContext context) async {
@@ -123,7 +152,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: const Sidebar(isDrawer: true),
               )
             : null,
-        floatingActionButton: isPhone
+        floatingActionButton: (isPhone && !_isReordering)
             ? BlocBuilder<LinksCubit, LinksState>(
                 buildWhen: (prev, curr) => prev.isBusy != curr.isBusy,
                 builder: (context, state) {
@@ -172,8 +201,18 @@ class _HomeScreenState extends State<HomeScreen> {
                         if (state.isBusy)
                           const LinearProgressIndicator(minHeight: 2),
 
+                        // Reorder Mode action banner
+                        if (_isReordering)
+                          _ReorderBanner(
+                            count: _reorderingItems.length,
+                            isPhone: isPhone,
+                            horizontalPadding: pagePadding,
+                            onCancel: _cancelReorderMode,
+                            onSave: () => _saveReorderMode(cubit),
+                          ),
+
                         // Active filter chips bar (Wrap prevents overflow on phones)
-                        if (state.hasActiveFilters)
+                        if (!_isReordering && state.hasActiveFilters)
                           Padding(
                             padding: EdgeInsets.fromLTRB(
                               pagePadding,
@@ -226,72 +265,111 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ),
 
-                        // Content masonry grid / list
+                        // Content: Reorderable list OR normal Masonry grid / list
                         Expanded(
-                          child: state.isLoading
-                              ? const Center(child: CircularProgressIndicator())
-                              : links.isEmpty
-                                  ? _EmptyState(
-                                      hasFilters: state.hasActiveFilters,
-                                      onAdd: () => _openAddDialog(context),
-                                      onClearFilters: cubit.clearFilters,
+                          child: _isReordering
+                              ? ReorderableListView.builder(
+                                  padding: EdgeInsets.all(pagePadding),
+                                  buildDefaultDragHandles: false,
+                                  itemCount: _reorderingItems.length,
+                                  onReorder: (oldIndex, newIndex) {
+                                    setState(() {
+                                      if (newIndex > oldIndex) newIndex -= 1;
+                                      final moved = _reorderingItems
+                                          .removeAt(oldIndex);
+                                      _reorderingItems.insert(newIndex, moved);
+                                    });
+                                  },
+                                  itemBuilder: (context, index) {
+                                    final item = _reorderingItems[index];
+                                    return _ReorderItemTile(
+                                      key: ValueKey('reorder_${item.id}'),
+                                      index: index,
+                                      item: item,
+                                    );
+                                  },
+                                )
+                              : state.isLoading
+                                  ? const Center(
+                                      child: CircularProgressIndicator(),
                                     )
-                                  : state.isGridView
-                                      ? _ResponsiveMasonryGrid(
-                                          items: links,
-                                          padding: pagePadding,
-                                          bottomPadding: isPhone ? 88 : pagePadding,
-                                          itemBuilder: (item) => LinkCard(
-                                            key: ValueKey(item.id),
-                                            item: item,
-                                            isListMode: false,
-                                            onTap: () =>
-                                                _openDetailSheet(context, item),
-                                            onEdit: () => _openDetailSheet(
-                                              context,
-                                              item,
-                                              startInEditMode: true,
-                                            ),
-                                            onDelete: () =>
-                                                _confirmDelete(context, item),
-                                            onTagTap: cubit.selectTag,
-                                            onCategoryTap: cubit.selectCategory,
-                                          ),
+                                  : links.isEmpty
+                                      ? _EmptyState(
+                                          hasFilters: state.hasActiveFilters,
+                                          onAdd: () => _openAddDialog(context),
+                                          onClearFilters: cubit.clearFilters,
                                         )
-                                      : ListView.separated(
-                                          padding: EdgeInsets.fromLTRB(
-                                            pagePadding,
-                                            pagePadding,
-                                            pagePadding,
-                                            isPhone ? 88 : pagePadding,
-                                          ),
-                                          itemCount: links.length,
-                                          separatorBuilder: (_, __) =>
-                                              SizedBox(
-                                            height: isPhone ? 10 : 12,
-                                          ),
-                                          itemBuilder: (context, index) {
-                                            final item = links[index];
-                                            return LinkCard(
-                                              key: ValueKey(item.id),
-                                              item: item,
-                                              isListMode: true,
-                                              onTap: () => _openDetailSheet(
-                                                context,
-                                                item,
+                                      : state.isGridView
+                                          ? _ResponsiveMasonryGrid(
+                                              items: links,
+                                              padding: pagePadding,
+                                              bottomPadding:
+                                                  isPhone ? 88 : pagePadding,
+                                              itemBuilder: (item) => LinkCard(
+                                                key: ValueKey(item.id),
+                                                item: item,
+                                                isListMode: false,
+                                                onTap: () => _openDetailSheet(
+                                                  context,
+                                                  item,
+                                                ),
+                                                onLongPress: () =>
+                                                    _enterReorderMode(links),
+                                                onEdit: () => _openDetailSheet(
+                                                  context,
+                                                  item,
+                                                  startInEditMode: true,
+                                                ),
+                                                onDelete: () => _confirmDelete(
+                                                  context,
+                                                  item,
+                                                ),
+                                                onTagTap: cubit.selectTag,
+                                                onCategoryTap:
+                                                    cubit.selectCategory,
                                               ),
-                                              onEdit: () => _openDetailSheet(
-                                                context,
-                                                item,
-                                                startInEditMode: true,
+                                            )
+                                          : ListView.separated(
+                                              padding: EdgeInsets.fromLTRB(
+                                                pagePadding,
+                                                pagePadding,
+                                                pagePadding,
+                                                isPhone ? 88 : pagePadding,
                                               ),
-                                              onDelete: () =>
-                                                  _confirmDelete(context, item),
-                                              onTagTap: cubit.selectTag,
-                                              onCategoryTap: cubit.selectCategory,
-                                            );
-                                          },
-                                        ),
+                                              itemCount: links.length,
+                                              separatorBuilder: (_, __) =>
+                                                  SizedBox(
+                                                height: isPhone ? 10 : 12,
+                                              ),
+                                              itemBuilder: (context, index) {
+                                                final item = links[index];
+                                                return LinkCard(
+                                                  key: ValueKey(item.id),
+                                                  item: item,
+                                                  isListMode: true,
+                                                  onTap: () => _openDetailSheet(
+                                                    context,
+                                                    item,
+                                                  ),
+                                                  onLongPress: () =>
+                                                      _enterReorderMode(links),
+                                                  onEdit: () =>
+                                                      _openDetailSheet(
+                                                    context,
+                                                    item,
+                                                    startInEditMode: true,
+                                                  ),
+                                                  onDelete: () =>
+                                                      _confirmDelete(
+                                                    context,
+                                                    item,
+                                                  ),
+                                                  onTagTap: cubit.selectTag,
+                                                  onCategoryTap:
+                                                      cubit.selectCategory,
+                                                );
+                                              },
+                                            ),
                         ),
                       ],
                     ),
@@ -363,6 +441,10 @@ class _HomeScreenState extends State<HomeScreen> {
             DropdownMenuItem(
               value: LinkSortOrder.titleAsc,
               child: Text('Title A-Z', style: TextStyle(fontSize: 13)),
+            ),
+            DropdownMenuItem(
+              value: LinkSortOrder.custom,
+              child: Text('Custom', style: TextStyle(fontSize: 13)),
             ),
           ],
         ),
@@ -583,6 +665,230 @@ class _EmptyState extends StatelessWidget {
                 label: const Text('Add First Link'),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ReorderBanner extends StatelessWidget {
+  const _ReorderBanner({
+    required this.count,
+    required this.isPhone,
+    required this.horizontalPadding,
+    required this.onCancel,
+    required this.onSave,
+  });
+
+  final int count;
+  final bool isPhone;
+  final double horizontalPadding;
+  final VoidCallback onCancel;
+  final VoidCallback onSave;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: horizontalPadding,
+        vertical: 10,
+      ),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer.withAlpha(140),
+        border: Border(
+          bottom: BorderSide(color: scheme.primary.withAlpha(90)),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.drag_indicator_rounded,
+            size: 20,
+            color: scheme.primary,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  isPhone ? 'Reorder ($count)' : 'Reorder Mode ($count items)',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onPrimaryContainer,
+                  ),
+                ),
+                if (!isPhone)
+                  Text(
+                    'Drag items by the handle to rearrange, then tap Save Order.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: scheme.onPrimaryContainer.withAlpha(200),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: onCancel,
+            child: const Text('Cancel'),
+          ),
+          const SizedBox(width: 6),
+          FilledButton.icon(
+            onPressed: onSave,
+            icon: const Icon(Icons.check_rounded, size: 18),
+            label: Text(isPhone ? 'Save' : 'Save Order'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReorderItemTile extends StatelessWidget {
+  const _ReorderItemTile({
+    super.key,
+    required this.index,
+    required this.item,
+  });
+
+  final int index;
+  final LinkItem item;
+
+  static final _arabicRegex = RegExp(r'[\u0600-\u06FF]');
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final titleDir =
+        _arabicRegex.hasMatch(item.title) ? TextDirection.rtl : TextDirection.ltr;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: ReorderableDelayedDragStartListener(
+        index: index,
+        child: Material(
+          color: isDark ? const Color(0xFF1E293B) : Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          elevation: 1,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: scheme.outlineVariant.withAlpha(140),
+              ),
+            ),
+            child: Row(
+              children: [
+                ReorderableDragStartListener(
+                  index: index,
+                  child: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest.withAlpha(140),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      Icons.drag_handle_rounded,
+                      size: 20,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Container(
+                  width: 28,
+                  height: 28,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: scheme.primaryContainer.withAlpha(160),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    '${index + 1}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(
+                    width: 52,
+                    height: 52,
+                    child: ThumbnailView(
+                      localPath: item.thumbnailLocalPath,
+                      networkUrl: item.thumbnailUrl,
+                      fallbackLabel: item.domain,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        item.title,
+                        textDirection: titleDir,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.primaryContainer.withAlpha(130),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              item.category,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onPrimaryContainer,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              item.domain,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

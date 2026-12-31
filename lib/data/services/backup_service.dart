@@ -113,6 +113,7 @@ class BackupService {
           DateTime.tryParse((entry['createdAt'] as String?) ?? '') ?? now;
       final updatedAt =
           DateTime.tryParse((entry['updatedAt'] as String?) ?? '') ?? now;
+      final sortOrder = (entry['sortOrder'] as num?)?.toInt();
 
       imported.add(
         LinkItem(
@@ -124,6 +125,7 @@ class BackupService {
           tags: tags,
           thumbnailUrl: thumbnailUrl,
           thumbnailLocalPath: localPath,
+          sortOrder: sortOrder,
           createdAt: createdAt,
           updatedAt: updatedAt,
         ),

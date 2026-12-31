@@ -11,6 +11,7 @@ class LinkCard extends StatefulWidget {
     required this.item,
     required this.isListMode,
     required this.onTap,
+    this.onLongPress,
     required this.onEdit,
     required this.onDelete,
     required this.onTagTap,
@@ -20,6 +21,7 @@ class LinkCard extends StatefulWidget {
   final LinkItem item;
   final bool isListMode;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final ValueChanged<String> onTagTap;
@@ -101,6 +103,7 @@ class _LinkCardState extends State<LinkCard> {
         // Adaptive full-image preview header
         InkWell(
           onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
           child: Stack(
             children: [
               ThumbnailView(
@@ -171,6 +174,7 @@ class _LinkCardState extends State<LinkCard> {
         // Content body (natural height, auto RTL/LTR)
         InkWell(
           onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
             child: Column(
@@ -250,6 +254,7 @@ class _LinkCardState extends State<LinkCard> {
             children: [
               InkWell(
                 onTap: widget.onTap,
+                onLongPress: widget.onLongPress,
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -344,6 +349,7 @@ class _LinkCardState extends State<LinkCard> {
             children: [
               InkWell(
                 onTap: widget.onTap,
+                onLongPress: widget.onLongPress,
                 child: Container(
                   width: 190,
                   height: 126,
@@ -359,6 +365,7 @@ class _LinkCardState extends State<LinkCard> {
               Expanded(
                 child: InkWell(
                   onTap: widget.onTap,
+                  onLongPress: widget.onLongPress,
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
                     child: Column(

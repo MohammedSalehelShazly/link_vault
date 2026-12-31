@@ -11,6 +11,7 @@ class LinkItem extends Equatable {
     required this.tags,
     this.thumbnailUrl,
     this.thumbnailLocalPath,
+    this.sortOrder,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -23,6 +24,7 @@ class LinkItem extends Equatable {
   final List<String> tags;
   final String? thumbnailUrl;
   final String? thumbnailLocalPath;
+  final int? sortOrder;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -43,6 +45,8 @@ class LinkItem extends Equatable {
     bool clearThumbnailUrl = false,
     String? thumbnailLocalPath,
     bool clearThumbnailLocalPath = false,
+    int? sortOrder,
+    bool clearSortOrder = false,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -57,6 +61,7 @@ class LinkItem extends Equatable {
       thumbnailLocalPath: clearThumbnailLocalPath
           ? null
           : (thumbnailLocalPath ?? this.thumbnailLocalPath),
+      sortOrder: clearSortOrder ? null : (sortOrder ?? this.sortOrder),
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -72,6 +77,7 @@ class LinkItem extends Equatable {
       'tags': jsonEncode(tags),
       'thumbnail_url': thumbnailUrl,
       'thumbnail_local_path': thumbnailLocalPath,
+      'sort_order': sortOrder,
       'created_at': createdAt.millisecondsSinceEpoch,
       'updated_at': updatedAt.millisecondsSinceEpoch,
     };
@@ -100,6 +106,7 @@ class LinkItem extends Equatable {
       tags: parsedTags,
       thumbnailUrl: map['thumbnail_url'] as String?,
       thumbnailLocalPath: map['thumbnail_local_path'] as String?,
+      sortOrder: (map['sort_order'] as num?)?.toInt(),
       createdAt: DateTime.fromMillisecondsSinceEpoch(
         (map['created_at'] as int?) ?? DateTime.now().millisecondsSinceEpoch,
       ),
@@ -120,6 +127,7 @@ class LinkItem extends Equatable {
       'thumbnailUrl': thumbnailUrl,
       'thumbnailBase64': thumbnailBase64,
       'thumbnailExt': thumbnailExt,
+      'sortOrder': sortOrder,
       'createdAt': createdAt.toIso8601String(),
       'updatedAt': updatedAt.toIso8601String(),
     };
@@ -135,6 +143,7 @@ class LinkItem extends Equatable {
         tags,
         thumbnailUrl,
         thumbnailLocalPath,
+        sortOrder,
         createdAt,
         updatedAt,
       ];

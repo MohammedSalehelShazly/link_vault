@@ -10,7 +10,7 @@ import '../models/link_item.dart';
 
 class LinkLocalDb {
   static const _dbName = 'link_vault.db';
-  static const _dbVersion = 1;
+  static const _dbVersion = 2;
   static const _table = 'links';
   static const _webStorageKey = 'link_vault_web_links_v1';
 
@@ -34,6 +34,7 @@ class LinkLocalDb {
             tags TEXT NOT NULL,
             thumbnail_url TEXT,
             thumbnail_local_path TEXT,
+            sort_order INTEGER,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
           )
@@ -42,6 +43,11 @@ class LinkLocalDb {
         await db.execute(
           'CREATE INDEX idx_links_created ON $_table(created_at DESC)',
         );
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute('ALTER TABLE $_table ADD COLUMN sort_order INTEGER');
+        }
       },
     );
     return _database!;
@@ -108,6 +114,30 @@ class LinkLocalDb {
       where: 'id = ?',
       whereArgs: [item.id],
     );
+  }
+
+  Future<void> updateLinksBatch(List<LinkItem> updatedItems) async {
+    if (updatedItems.isEmpty) return;
+    if (kIsWeb) {
+      final items = await _loadWebLinks();
+      final byId = {for (final item in items) item.id: item};
+      for (final updated in updatedItems) {
+        byId[updated.id] = updated;
+      }
+      await _saveWebLinks(byId.values.toList());
+      return;
+    }
+    final db = await database;
+    final batch = db.batch();
+    for (final item in updatedItems) {
+      batch.update(
+        _table,
+        item.toDbMap(),
+        where: 'id = ?',
+        whereArgs: [item.id],
+      );
+    }
+    await batch.commit(noResult: true);
   }
 
   Future<void> deleteLink(String id) async {

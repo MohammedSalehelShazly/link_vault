@@ -332,6 +332,8 @@ class JsonSyncService {
         }
       }
 
+      final sortOrder = (entry['sortOrder'] as num?)?.toInt();
+
       final mergedItem = LinkItem(
         id: id,
         url: url,
@@ -341,6 +343,7 @@ class JsonSyncService {
         tags: tags,
         thumbnailUrl: thumbnailUrl,
         thumbnailLocalPath: localThumbPath,
+        sortOrder: sortOrder,
         createdAt: createdAt,
         updatedAt: updatedAt,
       );

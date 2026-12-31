@@ -16,7 +16,7 @@ import '../data/services/google_drive_sync_service.dart';
 import '../data/services/json_sync_service.dart';
 import '../data/services/thumbnail_cache_service.dart';
 
-enum LinkSortOrder { newest, oldest, titleAsc }
+enum LinkSortOrder { newest, oldest, titleAsc, custom }
 
 class LinkDraft {
   const LinkDraft({
@@ -120,6 +120,20 @@ class LinksState extends Equatable {
         filtered.sort(
           (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
         );
+      case LinkSortOrder.custom:
+        filtered.sort((a, b) {
+          final ao = a.sortOrder;
+          final bo = b.sortOrder;
+          if (ao != null && bo != null) {
+            final cmp = ao.compareTo(bo);
+            if (cmp != 0) return cmp;
+          } else if (ao != null) {
+            return 1;
+          } else if (bo != null) {
+            return -1;
+          }
+          return b.createdAt.compareTo(a.createdAt);
+        });
     }
     return filtered;
   }
@@ -260,6 +274,7 @@ class LinksCubit extends Cubit<LinksState> {
   final _uuid = const Uuid();
 
   static const _themePrefKey = 'link_vault_dark_mode_v1';
+  static const _sortOrderPrefKey = 'link_vault_sort_order_v1';
 
   SyncConfig _syncConfig = const SyncConfig();
 
@@ -273,12 +288,20 @@ class LinksCubit extends Cubit<LinksState> {
     );
   }
 
+  LinkSortOrder _parseSortOrder(String? raw) {
+    for (final order in LinkSortOrder.values) {
+      if (order.name == raw) return order;
+    }
+    return LinkSortOrder.newest;
+  }
+
   Future<void> loadLinks() async {
     emit(state.copyWith(isLoading: true));
     try {
-      // 1. Load saved theme & local data immediately so the UI never waits
+      // 1. Load saved theme, sort order & local data immediately
       final prefs = await SharedPreferences.getInstance();
       final savedDarkMode = prefs.getBool(_themePrefKey);
+      final savedSortOrder = _parseSortOrder(prefs.getString(_sortOrderPrefKey));
       final links = await _db.getAllLinks();
       _syncConfig = await _syncService.loadConfig();
 
@@ -287,6 +310,7 @@ class LinksCubit extends Cubit<LinksState> {
           allLinks: links,
           isLoading: false,
           isDarkMode: savedDarkMode ?? state.isDarkMode,
+          sortOrder: savedSortOrder,
           syncFilePath: _syncConfig.syncFilePath,
           lastSyncedAt: _syncConfig.lastSyncedAt,
         ),
@@ -653,6 +677,14 @@ class LinksCubit extends Cubit<LinksState> {
         cachedPath = await _cacheService.cacheFromUrl(draft.thumbnailUrl!, id);
       }
 
+      final existingOrders = state.allLinks
+          .map((l) => l.sortOrder)
+          .whereType<int>()
+          .toList();
+      final int? newSortOrder = existingOrders.isNotEmpty
+          ? (existingOrders.reduce((a, b) => a < b ? a : b) - 1)
+          : null;
+
       final item = LinkItem(
         id: id,
         url: draft.url,
@@ -663,6 +695,7 @@ class LinksCubit extends Cubit<LinksState> {
         tags: draft.tags,
         thumbnailUrl: savedThumbUrl,
         thumbnailLocalPath: cachedPath,
+        sortOrder: newSortOrder,
         createdAt: now,
         updatedAt: now,
       );
@@ -887,8 +920,90 @@ class LinksCubit extends Cubit<LinksState> {
     );
   }
 
-  void setSortOrder(LinkSortOrder order) =>
-      emit(state.copyWith(sortOrder: order));
+  Future<void> setSortOrder(LinkSortOrder order) async {
+    emit(state.copyWith(sortOrder: order));
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_sortOrderPrefKey, order.name);
+    } catch (_) {}
+  }
+
+  Future<void> saveCustomOrder(List<LinkItem> reorderedVisible) async {
+    if (reorderedVisible.isEmpty) return;
+    emit(state.copyWith(isBusy: true));
+    try {
+      final now = DateTime.now();
+      final fullList = List<LinkItem>.from(state.allLinks);
+      fullList.sort((a, b) {
+        final ao = a.sortOrder;
+        final bo = b.sortOrder;
+        if (ao != null && bo != null) {
+          final cmp = ao.compareTo(bo);
+          if (cmp != 0) return cmp;
+        } else if (ao != null) {
+          return 1;
+        } else if (bo != null) {
+          return -1;
+        }
+        return b.createdAt.compareTo(a.createdAt);
+      });
+
+      final visibleIds = reorderedVisible.map((e) => e.id).toSet();
+      final List<LinkItem> finalSequence;
+      if (visibleIds.length == fullList.length) {
+        finalSequence = List<LinkItem>.from(reorderedVisible);
+      } else {
+        finalSequence = List<LinkItem>.from(fullList);
+        final slotIndices = <int>[];
+        for (var i = 0; i < finalSequence.length; i++) {
+          if (visibleIds.contains(finalSequence[i].id)) {
+            slotIndices.add(i);
+          }
+        }
+        for (var k = 0;
+            k < slotIndices.length && k < reorderedVisible.length;
+            k++) {
+          finalSequence[slotIndices[k]] = reorderedVisible[k];
+        }
+      }
+
+      final changedItems = <LinkItem>[];
+      for (var i = 0; i < finalSequence.length; i++) {
+        final item = finalSequence[i];
+        if (item.sortOrder != i) {
+          changedItems.add(item.copyWith(sortOrder: i, updatedAt: now));
+        }
+      }
+
+      if (changedItems.isNotEmpty) {
+        await _db.updateLinksBatch(changedItems);
+      }
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_sortOrderPrefKey, LinkSortOrder.custom.name);
+
+      final refreshedLinks = await _db.getAllLinks();
+      emit(
+        state.copyWith(
+          allLinks: refreshedLinks,
+          sortOrder: LinkSortOrder.custom,
+          isBusy: false,
+        ),
+      );
+
+      if (changedItems.isNotEmpty) {
+        await _pushToAllSyncTargets(refreshedLinks);
+      }
+      _emitFeedback(
+        state.isGoogleDriveConnected
+            ? 'Custom order saved & synced to Google Drive.'
+            : 'Custom order saved.',
+      );
+    } catch (e) {
+      emit(state.copyWith(isBusy: false));
+      _emitFeedback('Failed to save custom order: $e', isError: true);
+    }
+  }
 
   void toggleViewMode() => emit(state.copyWith(isGridView: !state.isGridView));
 
