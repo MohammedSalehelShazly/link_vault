@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/l10n/app_strings.dart';
 import '../../data/models/link_item.dart';
 import 'thumbnail_view.dart';
 
@@ -50,9 +51,9 @@ class _LinkCardState extends State<LinkCard> {
   void _copyUrl() {
     Clipboard.setData(ClipboardData(text: widget.item.url));
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('URL copied to clipboard'),
-        duration: Duration(seconds: 2),
+      SnackBar(
+        content: Text(context.l10n.urlCopied),
+        duration: const Duration(seconds: 2),
       ),
     );
   }
@@ -152,7 +153,7 @@ class _LinkCardState extends State<LinkCard> {
                   right: 8,
                   top: 8,
                   child: Tooltip(
-                    message: 'Thumbnail cached locally',
+                    message: context.l10n.cachedLocally,
                     child: Container(
                       padding: const EdgeInsets.all(5),
                       decoration: BoxDecoration(
@@ -437,22 +438,22 @@ class _LinkCardState extends State<LinkCard> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     IconButton(
-                      tooltip: 'Open in browser',
+                      tooltip: context.l10n.openInBrowser,
                       onPressed: _openUrl,
                       icon: const Icon(Icons.open_in_new_rounded, size: 18),
                     ),
                     IconButton(
-                      tooltip: 'Copy link',
+                      tooltip: context.l10n.copyLink,
                       onPressed: _copyUrl,
                       icon: const Icon(Icons.content_copy_rounded, size: 18),
                     ),
                     IconButton(
-                      tooltip: 'Edit',
+                      tooltip: context.l10n.edit,
                       onPressed: widget.onEdit,
                       icon: const Icon(Icons.edit_rounded, size: 18),
                     ),
                     IconButton(
-                      tooltip: 'Delete',
+                      tooltip: context.l10n.delete,
                       onPressed: widget.onDelete,
                       icon: Icon(
                         Icons.delete_outline_rounded,
@@ -471,28 +472,29 @@ class _LinkCardState extends State<LinkCard> {
   }
 
   Widget _buildActionBar(ColorScheme scheme) {
+    final l10n = context.l10n;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       child: Row(
         children: [
           IconButton(
-            tooltip: 'Open in browser',
+            tooltip: l10n.openInBrowser,
             onPressed: _openUrl,
             icon: const Icon(Icons.open_in_new_rounded, size: 17),
           ),
           IconButton(
-            tooltip: 'Copy link',
+            tooltip: l10n.copyLink,
             onPressed: _copyUrl,
             icon: const Icon(Icons.content_copy_rounded, size: 17),
           ),
           const Spacer(),
           IconButton(
-            tooltip: 'Edit',
+            tooltip: l10n.edit,
             onPressed: widget.onEdit,
             icon: const Icon(Icons.edit_rounded, size: 17),
           ),
           IconButton(
-            tooltip: 'Delete',
+            tooltip: l10n.delete,
             onPressed: widget.onDelete,
             icon: Icon(
               Icons.delete_outline_rounded,
@@ -525,7 +527,7 @@ class _CategoryPill extends StatelessWidget {
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(
-          label,
+          context.l10n.displayCategory(label),
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w600,

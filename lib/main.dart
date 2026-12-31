@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/platform/platform_io.dart';
 import 'core/theme/app_theme.dart';
@@ -64,11 +65,20 @@ class LinkVaultApp extends StatelessWidget {
         driveSyncService: driveSyncService,
       )..loadLinks(),
       child: BlocBuilder<LinksCubit, LinksState>(
-        buildWhen: (prev, curr) => prev.isDarkMode != curr.isDarkMode,
+        buildWhen: (prev, curr) =>
+            prev.isDarkMode != curr.isDarkMode ||
+            prev.localeCode != curr.localeCode,
         builder: (context, state) {
           return MaterialApp(
             title: 'Link vault',
             debugShowCheckedModeBanner: false,
+            locale: Locale(state.localeCode),
+            supportedLocales: const [Locale('en'), Locale('ar')],
+            localizationsDelegates: const [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
             theme: AppTheme.light(),
             darkTheme: AppTheme.dark(),
             themeMode: state.isDarkMode ? ThemeMode.dark : ThemeMode.light,

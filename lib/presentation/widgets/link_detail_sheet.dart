@@ -6,10 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/l10n/app_strings.dart';
 import '../../data/models/link_item.dart';
 import '../../data/services/link_preview_service.dart';
 import '../../logic/links_cubit.dart';
 import 'smart_taxonomy_fields.dart';
+import 'text_prompt_dialog.dart';
 import 'thumbnail_view.dart';
 
 /// Opens a responsive Link Details sheet (modal bottom sheet on phones, centered
@@ -106,7 +108,7 @@ class _LinkDetailSheetBody extends StatefulWidget {
 
 class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
   static const _defaultCategories = [
-    'General',
+    kUncategorizedCategory,
     'Development',
     'Design',
     'Articles',
@@ -202,17 +204,18 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
   void _copyUrl() {
     Clipboard.setData(ClipboardData(text: _displayItem.url));
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('URL copied to clipboard'),
-        duration: Duration(seconds: 2),
+      SnackBar(
+        content: Text(context.l10n.urlCopied),
+        duration: const Duration(seconds: 2),
       ),
     );
   }
 
   Future<void> _fetchPreview() async {
+    final l10n = context.l10n;
     final raw = _urlCtrl.text.trim();
     if (raw.isEmpty) {
-      setState(() => _fetchNotice = 'Enter a URL first.');
+      setState(() => _fetchNotice = l10n.enterUrlFirst);
       return;
     }
     setState(() {
@@ -222,6 +225,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
     try {
       final result = await widget.previewService.fetchPreview(raw);
       if (!mounted) return;
+      final liveL10n = context.l10n;
       setState(() {
         _urlCtrl.text = result.normalizedUrl;
         _titleCtrl.text = result.title;
@@ -233,12 +237,12 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
           _removeThumbnail = false;
         }
         _fetchNotice = result.imageUrl == null
-            ? 'Preview fetched (no image found).'
-            : 'Preview updated! Review and save changes.';
+            ? liveL10n.previewFetchedShortNoImage
+            : liveL10n.previewUpdatedSuccess;
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() => _fetchNotice = 'Could not auto-fetch preview.');
+      setState(() => _fetchNotice = context.l10n.previewFetchFailedShort);
     } finally {
       if (mounted) setState(() => _isFetching = false);
     }
@@ -246,7 +250,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
 
   Future<void> _pickLocalImage() async {
     final result = await FilePicker.platform.pickFiles(
-      dialogTitle: 'Choose Custom Thumbnail',
+      dialogTitle: context.l10n.chooseCustomThumbnail,
       type: FileType.image,
       withData: kIsWeb,
     );
@@ -283,37 +287,20 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
   }
 
   Future<void> _promptCustomImageUrl() async {
-    final ctrl = TextEditingController(text: _thumbnailUrl ?? '');
-    final chosen = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-        title: const Text('Custom Thumbnail URL'),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: TextField(
-            controller: ctrl,
-            autofocus: true,
-            decoration: const InputDecoration(
-              labelText: 'Image URL',
-              hintText: 'Paste image address...',
-            ),
-            onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-            child: const Text('Apply'),
-          ),
-        ],
-      ),
+    final l10n = context.l10n;
+    final chosen = await showTextPromptDialog(
+      context,
+      title: l10n.customThumbnailUrl,
+      labelText: l10n.imageUrl,
+      hintText: l10n.pasteImageAddress,
+      initialValue: _thumbnailUrl ?? '',
+      prefixIcon: Icons.image_rounded,
+      keyboardType: TextInputType.url,
+      textDirection: TextDirection.ltr,
+      confirmLabel: l10n.apply,
+      cancelLabel: l10n.cancel,
+      maxWidth: 420,
     );
-    ctrl.dispose();
 
     if (chosen != null && chosen.isNotEmpty && mounted) {
       setState(() {
@@ -341,7 +328,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
     final pendingTagText = _tagInputCtrl.text.trim();
     if (pendingTagText.isNotEmpty) {
       final extra = pendingTagText
-          .split(',')
+          .split(RegExp(r'[,،]'))
           .map((e) => e.trim().replaceFirst(RegExp(r'^#'), ''))
           .where((e) => e.isNotEmpty)
           .toList();
@@ -355,7 +342,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
       title: _titleCtrl.text.trim(),
       description: _descCtrl.text.trim(),
       category: _categoryCtrl.text.trim().isEmpty
-          ? 'General'
+          ? kUncategorizedCategory
           : _categoryCtrl.text.trim(),
       tags: List<String>.from(_tags),
       thumbnailUrl: _thumbnailUrl,
@@ -393,6 +380,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final horizontalPad = widget.isBottomSheet ? 16.0 : 22.0;
 
     return Column(
@@ -400,7 +388,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
       children: [
         // Top header bar
         Padding(
-          padding: EdgeInsets.fromLTRB(
+          padding: EdgeInsetsDirectional.fromSTEB(
             horizontalPad,
             widget.isBottomSheet ? 0 : 14,
             10,
@@ -416,7 +404,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  _isEditing ? 'Edit Link' : 'Link Details',
+                  _isEditing ? l10n.editLink : l10n.linkDetails,
                   style: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w700,
@@ -430,14 +418,14 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
                     setState(() => _isEditing = true);
                   },
                   icon: const Icon(Icons.edit_rounded, size: 17),
-                  label: const Text('Edit'),
+                  label: Text(l10n.edit),
                   style: FilledButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                   ),
                 ),
               const SizedBox(width: 4),
               IconButton(
-                tooltip: 'Close',
+                tooltip: l10n.close,
                 onPressed: () => Navigator.of(context).pop(),
                 icon: const Icon(Icons.close_rounded),
               ),
@@ -466,6 +454,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
 
   Widget _buildViewBody(BuildContext context, double pad) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final titleDir = _directionFor(_displayItem.title);
     final descDir = _directionFor(_displayItem.description);
 
@@ -492,7 +481,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
             style: const TextStyle(
               fontSize: 19,
               fontWeight: FontWeight.w700,
-              height: 1.3,
+              height: 1.35,
             ),
           ),
           const SizedBox(height: 10),
@@ -512,6 +501,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
                 Expanded(
                   child: SelectableText(
                     _displayItem.url,
+                    textDirection: TextDirection.ltr,
                     maxLines: 2,
                     style: TextStyle(
                       fontSize: 12.5,
@@ -521,7 +511,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Copy URL',
+                  tooltip: l10n.copyUrl,
                   visualDensity: VisualDensity.compact,
                   onPressed: _copyUrl,
                   icon: const Icon(Icons.content_copy_rounded, size: 17),
@@ -557,7 +547,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
                   color: scheme.primary,
                 ),
                 label: Text(
-                  _displayItem.category,
+                  l10n.displayCategory(_displayItem.category),
                   style: const TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
@@ -595,7 +585,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
               ),
               const SizedBox(width: 6),
               Text(
-                'Saved ${_formatDate(_displayItem.createdAt)}',
+                l10n.savedAt(_formatDate(_displayItem.createdAt)),
                 style: TextStyle(
                   fontSize: 11.5,
                   color: scheme.onSurfaceVariant,
@@ -610,6 +600,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
 
   Widget _buildEditBody(BuildContext context, double pad) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final isMobile = widget.isBottomSheet;
     final previewLocalPath = _removeThumbnail
         ? null
@@ -636,18 +627,19 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
                   child: TextFormField(
                     controller: _urlCtrl,
                     keyboardType: TextInputType.url,
-                    decoration: const InputDecoration(
-                      labelText: 'URL',
-                      prefixIcon: Icon(Icons.link_rounded, size: 20),
+                    textDirection: TextDirection.ltr,
+                    decoration: InputDecoration(
+                      labelText: l10n.url,
+                      prefixIcon: const Icon(Icons.link_rounded, size: 20),
                     ),
                     validator: (val) {
                       final v = val?.trim() ?? '';
-                      if (v.isEmpty) return 'URL is required';
+                      if (v.isEmpty) return l10n.urlRequired;
                       final uri = Uri.tryParse(
                         widget.previewService.normalizeUrl(v),
                       );
                       if (uri == null || uri.host.isEmpty) {
-                        return 'Enter a valid URL';
+                        return l10n.enterValidUrl;
                       }
                       return null;
                     },
@@ -665,7 +657,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.auto_awesome_rounded, size: 18),
-                    label: Text(_isFetching ? '...' : 'Fetch'),
+                    label: Text(_isFetching ? '...' : l10n.fetch),
                   ),
                 ),
               ],
@@ -703,17 +695,17 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
                       OutlinedButton.icon(
                         onPressed: _pickLocalImage,
                         icon: const Icon(Icons.upload_rounded, size: 16),
-                        label: const Text(
-                          'Upload',
-                          style: TextStyle(fontSize: 12),
+                        label: Text(
+                          l10n.uploadShort,
+                          style: const TextStyle(fontSize: 12),
                         ),
                       ),
                       OutlinedButton.icon(
                         onPressed: _promptCustomImageUrl,
                         icon: const Icon(Icons.image_rounded, size: 16),
-                        label: const Text(
-                          'URL',
-                          style: TextStyle(fontSize: 12),
+                        label: Text(
+                          l10n.urlShort,
+                          style: const TextStyle(fontSize: 12),
                         ),
                       ),
                       TextButton.icon(
@@ -724,9 +716,9 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
                           _removeThumbnail = true;
                         }),
                         icon: const Icon(Icons.hide_image_rounded, size: 16),
-                        label: const Text(
-                          'Clear',
-                          style: TextStyle(fontSize: 12),
+                        label: Text(
+                          l10n.clearShort,
+                          style: const TextStyle(fontSize: 12),
                         ),
                       ),
                     ],
@@ -738,9 +730,10 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
 
             TextFormField(
               controller: _titleCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Title',
-                prefixIcon: Icon(Icons.title_rounded, size: 20),
+              decoration: InputDecoration(
+                labelText: l10n.title,
+                hintText: l10n.pageTitleHint,
+                prefixIcon: const Icon(Icons.title_rounded, size: 20),
               ),
             ),
             const SizedBox(height: 12),
@@ -749,9 +742,10 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
               controller: _descCtrl,
               minLines: 2,
               maxLines: 4,
-              decoration: const InputDecoration(
-                labelText: 'Description',
-                prefixIcon: Icon(Icons.notes_rounded, size: 20),
+              decoration: InputDecoration(
+                labelText: l10n.description,
+                hintText: l10n.descHint,
+                prefixIcon: const Icon(Icons.notes_rounded, size: 20),
               ),
             ),
             const SizedBox(height: 14),
@@ -778,6 +772,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
 
   Widget _buildFooterBar(BuildContext context, double pad) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     if (_isEditing) {
       return Padding(
         padding: EdgeInsets.fromLTRB(pad, 10, pad, 12),
@@ -791,7 +786,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
                       _resetEditFieldsFromDisplay();
                       setState(() => _isEditing = false);
                     },
-              child: const Text('Cancel'),
+              child: Text(l10n.cancel),
             ),
             const SizedBox(width: 8),
             FilledButton.icon(
@@ -803,7 +798,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.check_rounded, size: 18),
-              label: Text(_isSaving ? 'Saving...' : 'Save Changes'),
+              label: Text(_isSaving ? l10n.saving : l10n.saveChanges),
             ),
           ],
         ),
@@ -815,7 +810,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
       child: Row(
         children: [
           IconButton.outlined(
-            tooltip: 'Delete link',
+            tooltip: l10n.delete,
             onPressed: () {
               Navigator.of(context).pop();
               widget.onDelete();
@@ -828,7 +823,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
           ),
           const SizedBox(width: 8),
           IconButton.outlined(
-            tooltip: 'Copy link',
+            tooltip: l10n.copyLink,
             onPressed: _copyUrl,
             icon: const Icon(Icons.content_copy_rounded, size: 19),
           ),
@@ -836,7 +831,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
           FilledButton.icon(
             onPressed: _openUrl,
             icon: const Icon(Icons.open_in_new_rounded, size: 18),
-            label: const Text('Open Link'),
+            label: Text(l10n.openInBrowser),
           ),
         ],
       ),

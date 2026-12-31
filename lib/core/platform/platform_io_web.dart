@@ -7,10 +7,15 @@ import 'package:web/web.dart' as web;
 
 bool get isAndroidNative => false;
 bool get isWindowsOrLinuxNative => false;
+bool get isDesktopNative => false;
 
 Future<void> initDesktopSqlite() async {}
 
 Future<String?> getAppSupportPath() async => null;
+
+Future<String?> getDefaultLocalSyncFilePath() async => null;
+
+Future<bool> openContainingFolder(String filePath) async => false;
 
 Future<void> ensureDirectoryExists(String dirPath) async {}
 

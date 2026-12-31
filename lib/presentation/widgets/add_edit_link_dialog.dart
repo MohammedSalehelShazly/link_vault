@@ -4,10 +4,12 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/app_strings.dart';
 import '../../data/models/link_item.dart';
 import '../../data/services/link_preview_service.dart';
 import '../../logic/links_cubit.dart';
 import 'smart_taxonomy_fields.dart';
+import 'text_prompt_dialog.dart';
 import 'thumbnail_view.dart';
 
 class AddEditLinkDialog extends StatefulWidget {
@@ -30,7 +32,7 @@ class AddEditLinkDialog extends StatefulWidget {
 
 class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
   static const _defaultCategories = [
-    'General',
+    kUncategorizedCategory,
     'Development',
     'Design',
     'Articles',
@@ -63,7 +65,9 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
     _urlCtrl = TextEditingController(text: item?.url ?? '');
     _titleCtrl = TextEditingController(text: item?.title ?? '');
     _descCtrl = TextEditingController(text: item?.description ?? '');
-    _categoryCtrl = TextEditingController(text: item?.category ?? 'General');
+    _categoryCtrl = TextEditingController(
+      text: item?.category ?? kUncategorizedCategory,
+    );
     _tagInputCtrl = TextEditingController();
     _tags = List<String>.from(item?.tags ?? const []);
     _thumbnailUrl = item?.thumbnailUrl;
@@ -86,9 +90,10 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
   }
 
   Future<void> _fetchPreview() async {
+    final l10n = context.l10n;
     final raw = _urlCtrl.text.trim();
     if (raw.isEmpty) {
-      setState(() => _fetchNotice = 'Enter a URL first.');
+      setState(() => _fetchNotice = l10n.enterUrlFirst);
       return;
     }
 
@@ -100,6 +105,7 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
     try {
       final result = await widget.previewService.fetchPreview(raw);
       if (!mounted) return;
+      final liveL10n = context.l10n;
       setState(() {
         _urlCtrl.text = result.normalizedUrl;
         _titleCtrl.text = result.title;
@@ -111,14 +117,13 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
           _removeThumbnail = false;
         }
         _fetchNotice = result.imageUrl == null
-            ? 'Preview fetched (no image found — you can pick or paste a custom thumbnail).'
-            : 'Preview fetched! You can edit any field before saving.';
+            ? liveL10n.previewFetchedNoImage
+            : liveL10n.previewFetchedSuccess;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _fetchNotice =
-            'Could not auto-fetch preview (site may block scraping). You can still edit fields and pick an image manually.';
+        _fetchNotice = context.l10n.previewFetchFailed;
       });
     } finally {
       if (mounted) {
@@ -129,7 +134,7 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
 
   Future<void> _pickLocalImage() async {
     final result = await FilePicker.platform.pickFiles(
-      dialogTitle: 'Choose Custom Thumbnail',
+      dialogTitle: context.l10n.chooseCustomThumbnail,
       type: FileType.image,
       withData: kIsWeb,
     );
@@ -167,37 +172,20 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
   }
 
   Future<void> _promptCustomImageUrl() async {
-    final ctrl = TextEditingController(text: _thumbnailUrl ?? '');
-    final chosen = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-        title: const Text('Custom Thumbnail URL'),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: TextField(
-            controller: ctrl,
-            autofocus: true,
-            decoration: const InputDecoration(
-              hintText: 'https://example.com/image.png',
-              labelText: 'Image URL',
-            ),
-            onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-            child: const Text('Apply'),
-          ),
-        ],
-      ),
+    final l10n = context.l10n;
+    final chosen = await showTextPromptDialog(
+      context,
+      title: l10n.customThumbnailUrl,
+      labelText: l10n.imageUrl,
+      hintText: l10n.pasteImageAddress,
+      initialValue: _thumbnailUrl ?? '',
+      prefixIcon: Icons.image_rounded,
+      keyboardType: TextInputType.url,
+      textDirection: TextDirection.ltr,
+      confirmLabel: l10n.apply,
+      cancelLabel: l10n.cancel,
+      maxWidth: 420,
     );
-    ctrl.dispose();
 
     if (chosen != null && chosen.isNotEmpty && mounted) {
       setState(() {
@@ -222,7 +210,7 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
     final raw = _tagInputCtrl.text.trim();
     if (raw.isEmpty) return;
     final newTags = raw
-        .split(',')
+        .split(RegExp(r'[,،]'))
         .map((e) => e.trim().replaceFirst(RegExp(r'^#'), ''))
         .where((e) => e.isNotEmpty);
     setState(() {
@@ -245,7 +233,7 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
       title: _titleCtrl.text.trim(),
       description: _descCtrl.text.trim(),
       category: _categoryCtrl.text.trim().isEmpty
-          ? 'General'
+          ? kUncategorizedCategory
           : _categoryCtrl.text.trim(),
       tags: _tags,
       thumbnailUrl: _thumbnailUrl,
@@ -259,6 +247,7 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final screenSize = MediaQuery.sizeOf(context);
     final isMobile = screenSize.width < 600;
     final horizontalPad = isMobile ? 16.0 : 22.0;
@@ -293,13 +282,13 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
     final thumbControls = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'Thumbnail Preview',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        Text(
+          l10n.thumbnailPreview,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 4),
         Text(
-          'Cached automatically on disk when saved.',
+          l10n.cachedAutoHint,
           style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
         ),
         const SizedBox(height: 10),
@@ -310,17 +299,17 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
             OutlinedButton.icon(
               onPressed: _pickLocalImage,
               icon: const Icon(Icons.upload_rounded, size: 16),
-              label: const Text('Upload Image', style: TextStyle(fontSize: 12)),
+              label: Text(l10n.uploadImage, style: const TextStyle(fontSize: 12)),
             ),
             OutlinedButton.icon(
               onPressed: _promptCustomImageUrl,
               icon: const Icon(Icons.image_rounded, size: 16),
-              label: const Text('Image URL', style: TextStyle(fontSize: 12)),
+              label: Text(l10n.imageUrl, style: const TextStyle(fontSize: 12)),
             ),
             TextButton.icon(
               onPressed: _clearThumbnail,
               icon: const Icon(Icons.hide_image_rounded, size: 16),
-              label: const Text('Placeholder', style: TextStyle(fontSize: 12)),
+              label: Text(l10n.placeholder, style: const TextStyle(fontSize: 12)),
             ),
           ],
         ),
@@ -343,7 +332,8 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
           children: [
             // Header
             Padding(
-              padding: EdgeInsets.fromLTRB(horizontalPad, 16, 10, 12),
+              padding:
+                  EdgeInsetsDirectional.fromSTEB(horizontalPad, 16, 10, 12),
               child: Row(
                 children: [
                   Icon(
@@ -353,7 +343,7 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      _isEditing ? 'Edit Link' : 'Add New Link',
+                      _isEditing ? l10n.editLink : l10n.addNewLink,
                       style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
@@ -361,6 +351,7 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
                     ),
                   ),
                   IconButton(
+                    tooltip: l10n.close,
                     onPressed: () => Navigator.of(context).pop(),
                     icon: const Icon(Icons.close_rounded),
                   ),
@@ -384,19 +375,20 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
                           controller: _urlCtrl,
                           autofocus: !_isEditing,
                           keyboardType: TextInputType.url,
-                          decoration: const InputDecoration(
-                            labelText: 'URL',
-                            hintText: 'https://flutter.dev',
-                            prefixIcon: Icon(Icons.link_rounded),
+                          textDirection: TextDirection.ltr,
+                          decoration: InputDecoration(
+                            labelText: l10n.url,
+                            hintText: 'flutter.dev',
+                            prefixIcon: const Icon(Icons.link_rounded),
                           ),
                           validator: (val) {
                             final v = val?.trim() ?? '';
-                            if (v.isEmpty) return 'URL is required';
+                            if (v.isEmpty) return l10n.urlRequired;
                             final uri = Uri.tryParse(
                               widget.previewService.normalizeUrl(v),
                             );
                             if (uri == null || uri.host.isEmpty) {
-                              return 'Enter a valid URL';
+                              return l10n.enterValidUrl;
                             }
                             return null;
                           },
@@ -421,8 +413,8 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
                                   ),
                             label: Text(
                               _isFetching
-                                  ? 'Fetching preview...'
-                                  : 'Fetch Preview',
+                                  ? l10n.fetchingPreview
+                                  : l10n.fetchPreview,
                             ),
                           ),
                         ),
@@ -435,19 +427,20 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
                                 controller: _urlCtrl,
                                 autofocus: !_isEditing,
                                 keyboardType: TextInputType.url,
-                                decoration: const InputDecoration(
-                                  labelText: 'URL',
-                                  hintText: 'https://flutter.dev',
-                                  prefixIcon: Icon(Icons.link_rounded),
+                                textDirection: TextDirection.ltr,
+                                decoration: InputDecoration(
+                                  labelText: l10n.url,
+                                  hintText: 'flutter.dev',
+                                  prefixIcon: const Icon(Icons.link_rounded),
                                 ),
                                 validator: (val) {
                                   final v = val?.trim() ?? '';
-                                  if (v.isEmpty) return 'URL is required';
+                                  if (v.isEmpty) return l10n.urlRequired;
                                   final uri = Uri.tryParse(
                                     widget.previewService.normalizeUrl(v),
                                   );
                                   if (uri == null || uri.host.isEmpty) {
-                                    return 'Enter a valid URL';
+                                    return l10n.enterValidUrl;
                                   }
                                   return null;
                                 },
@@ -472,7 +465,7 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
                                         size: 18,
                                       ),
                                 label: Text(
-                                  _isFetching ? 'Fetching...' : 'Fetch',
+                                  _isFetching ? l10n.fetching : l10n.fetch,
                                 ),
                               ),
                             ),
@@ -512,10 +505,10 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
                       // Title
                       TextFormField(
                         controller: _titleCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Title',
-                          hintText: 'Page title',
-                          prefixIcon: Icon(Icons.title_rounded),
+                        decoration: InputDecoration(
+                          labelText: l10n.title,
+                          hintText: l10n.pageTitleHint,
+                          prefixIcon: const Icon(Icons.title_rounded),
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -525,10 +518,10 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
                         controller: _descCtrl,
                         minLines: 2,
                         maxLines: 4,
-                        decoration: const InputDecoration(
-                          labelText: 'Description',
-                          hintText: 'Short summary or notes about this link',
-                          prefixIcon: Icon(Icons.notes_rounded),
+                        decoration: InputDecoration(
+                          labelText: l10n.description,
+                          hintText: l10n.descHint,
+                          prefixIcon: const Icon(Icons.notes_rounded),
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -540,7 +533,7 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
                       ),
                       const SizedBox(height: 16),
 
-                      // Tags (scrollable row + popup search above)
+                      // Tags (inline tag box + popup search above)
                       SmartTagsField(
                         controller: _tagInputCtrl,
                         selectedTags: _tags,
@@ -574,14 +567,16 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
                 children: [
                   TextButton(
                     onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Cancel'),
+                    child: Text(l10n.cancel),
                   ),
                   const SizedBox(width: 8),
                   Flexible(
                     child: FilledButton.icon(
                       onPressed: _isFetching ? null : _submit,
                       icon: const Icon(Icons.check_rounded, size: 18),
-                      label: Text(_isEditing ? 'Save Changes' : 'Save Link'),
+                      label: Text(
+                        _isEditing ? l10n.saveChanges : l10n.saveLink,
+                      ),
                     ),
                   ),
                 ],

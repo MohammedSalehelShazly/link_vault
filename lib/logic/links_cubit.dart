@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:equatable/equatable.dart';
 import 'package:file_picker/file_picker.dart';
@@ -8,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/l10n/app_strings.dart';
 import '../core/platform/platform_io.dart';
 import '../data/datasources/link_local_db.dart';
 import '../data/models/link_item.dart';
@@ -59,6 +61,7 @@ class LinksState extends Equatable {
     this.sortOrder = LinkSortOrder.newest,
     this.isGridView = true,
     this.isDarkMode = false,
+    this.localeCode = 'en',
     this.feedbackMessage,
     this.feedbackIsError = false,
     this.feedbackNonce = 0,
@@ -81,9 +84,12 @@ class LinksState extends Equatable {
   final LinkSortOrder sortOrder;
   final bool isGridView;
   final bool isDarkMode;
+  final String localeCode;
   final String? feedbackMessage;
   final bool feedbackIsError;
   final int feedbackNonce;
+
+  bool get isArabic => localeCode == 'ar';
 
   bool get isJsonLinked => syncFilePath != null && syncFilePath!.isNotEmpty;
 
@@ -191,6 +197,7 @@ class LinksState extends Equatable {
     LinkSortOrder? sortOrder,
     bool? isGridView,
     bool? isDarkMode,
+    String? localeCode,
     String? feedbackMessage,
     bool? feedbackIsError,
     int? feedbackNonce,
@@ -221,6 +228,7 @@ class LinksState extends Equatable {
       sortOrder: sortOrder ?? this.sortOrder,
       isGridView: isGridView ?? this.isGridView,
       isDarkMode: isDarkMode ?? this.isDarkMode,
+      localeCode: localeCode ?? this.localeCode,
       feedbackMessage: feedbackMessage ?? this.feedbackMessage,
       feedbackIsError: feedbackIsError ?? this.feedbackIsError,
       feedbackNonce: feedbackNonce ?? this.feedbackNonce,
@@ -246,6 +254,7 @@ class LinksState extends Equatable {
         sortOrder,
         isGridView,
         isDarkMode,
+        localeCode,
         feedbackMessage,
         feedbackIsError,
         feedbackNonce,
@@ -275,6 +284,7 @@ class LinksCubit extends Cubit<LinksState> {
 
   static const _themePrefKey = 'link_vault_dark_mode_v1';
   static const _sortOrderPrefKey = 'link_vault_sort_order_v1';
+  static const _localePrefKey = 'link_vault_locale_v1';
 
   SyncConfig _syncConfig = const SyncConfig();
 
@@ -295,21 +305,40 @@ class LinksCubit extends Cubit<LinksState> {
     return LinkSortOrder.newest;
   }
 
+  String _resolveInitialLocale(String? saved) {
+    if (saved == 'ar' || saved == 'en') return saved!;
+    final deviceLang = PlatformDispatcher.instance.locale.languageCode;
+    return deviceLang == 'ar' ? 'ar' : 'en';
+  }
+
   Future<void> loadLinks() async {
     emit(state.copyWith(isLoading: true));
     try {
-      // 1. Load saved theme, sort order & local data immediately
+      // 1. Load saved theme, locale, sort order & local data immediately
       final prefs = await SharedPreferences.getInstance();
       final savedDarkMode = prefs.getBool(_themePrefKey);
       final savedSortOrder = _parseSortOrder(prefs.getString(_sortOrderPrefKey));
+      final resolvedLocale = _resolveInitialLocale(prefs.getString(_localePrefKey));
       final links = await _db.getAllLinks();
       _syncConfig = await _syncService.loadConfig();
+
+      // Ensure native devices always have a visible auto-save JSON path
+      if (!kIsWeb &&
+          (_syncConfig.syncFilePath == null ||
+              _syncConfig.syncFilePath!.isEmpty)) {
+        final defaultPath = await getDefaultLocalSyncFilePath();
+        if (defaultPath != null && defaultPath.isNotEmpty) {
+          _syncConfig = _syncConfig.copyWith(syncFilePath: defaultPath);
+          await _syncService.saveConfig(_syncConfig);
+        }
+      }
 
       emit(
         state.copyWith(
           allLinks: links,
           isLoading: false,
           isDarkMode: savedDarkMode ?? state.isDarkMode,
+          localeCode: resolvedLocale,
           sortOrder: savedSortOrder,
           syncFilePath: _syncConfig.syncFilePath,
           lastSyncedAt: _syncConfig.lastSyncedAt,
@@ -332,9 +361,23 @@ class LinksCubit extends Cubit<LinksState> {
         await syncWithGoogleDrive(silentIfNoChanges: true);
       }
 
-      if (_syncConfig.syncFilePath != null &&
+      if (!kIsWeb &&
+          _syncConfig.syncFilePath != null &&
           _syncConfig.syncFilePath!.isNotEmpty) {
-        await syncWithLinkedJson(silentIfNoChanges: true);
+        final fileExists = await localFileExists(_syncConfig.syncFilePath!);
+        if (fileExists) {
+          await syncWithLinkedJson(silentIfNoChanges: true);
+        } else {
+          await _syncService.writeSyncFile(
+            filePath: _syncConfig.syncFilePath!,
+            links: state.allLinks,
+            deletedIds: _syncConfig.deletedIds,
+          );
+          final now = DateTime.now();
+          _syncConfig = _syncConfig.copyWith(lastSyncedAt: now);
+          await _syncService.saveConfig(_syncConfig);
+          emit(state.copyWith(lastSyncedAt: now));
+        }
       }
     } catch (e) {
       emit(state.copyWith(isLoading: false));
@@ -690,8 +733,9 @@ class LinksCubit extends Cubit<LinksState> {
         url: draft.url,
         title: draft.title.trim().isEmpty ? draft.url : draft.title.trim(),
         description: draft.description.trim(),
-        category:
-            draft.category.trim().isEmpty ? 'General' : draft.category.trim(),
+        category: draft.category.trim().isEmpty
+            ? kUncategorizedCategory
+            : draft.category.trim(),
         tags: draft.tags,
         thumbnailUrl: savedThumbUrl,
         thumbnailLocalPath: cachedPath,
@@ -1014,5 +1058,179 @@ class LinksCubit extends Cubit<LinksState> {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_themePrefKey, next);
     } catch (_) {}
+  }
+
+  Future<void> toggleLocale() async {
+    final next = state.isArabic ? 'en' : 'ar';
+    emit(state.copyWith(localeCode: next));
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_localePrefKey, next);
+    } catch (_) {}
+  }
+
+  Future<void> changeLocalBackupFileLocation() async {
+    if (kIsWeb) return;
+    await createAndLinkJsonFile();
+  }
+
+  // ===================== CATEGORY & TAG MANAGEMENT =====================
+
+  Future<void> renameCategory(String oldName, String newName) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty || trimmed == oldName) return;
+    emit(state.copyWith(isBusy: true));
+    try {
+      final now = DateTime.now();
+      final changed = <LinkItem>[];
+      for (final item in state.allLinks) {
+        if (item.category == oldName) {
+          changed.add(item.copyWith(category: trimmed, updatedAt: now));
+        }
+      }
+      if (changed.isNotEmpty) {
+        await _db.updateLinksBatch(changed);
+      }
+      final links = await _db.getAllLinks();
+      emit(
+        state.copyWith(
+          allLinks: links,
+          selectedCategory:
+              state.selectedCategory == oldName ? trimmed : state.selectedCategory,
+          isBusy: false,
+        ),
+      );
+      if (changed.isNotEmpty) {
+        await _pushToAllSyncTargets(links);
+      }
+      _emitFeedback(
+        state.isArabic
+            ? 'تم تعديل اسم التصنيف إلى "$trimmed".'
+            : 'Category renamed to "$trimmed".',
+      );
+    } catch (e) {
+      emit(state.copyWith(isBusy: false));
+      _emitFeedback('Failed to rename category: $e', isError: true);
+    }
+  }
+
+  Future<void> deleteCategory(String categoryName) async {
+    if (categoryName.toLowerCase() == kUncategorizedCategory.toLowerCase()) {
+      return;
+    }
+    emit(state.copyWith(isBusy: true));
+    try {
+      final now = DateTime.now();
+      final changed = <LinkItem>[];
+      for (final item in state.allLinks) {
+        if (item.category == categoryName) {
+          changed.add(
+            item.copyWith(category: kUncategorizedCategory, updatedAt: now),
+          );
+        }
+      }
+      if (changed.isNotEmpty) {
+        await _db.updateLinksBatch(changed);
+      }
+      final links = await _db.getAllLinks();
+      emit(
+        state.copyWith(
+          allLinks: links,
+          clearCategory: state.selectedCategory == categoryName,
+          isBusy: false,
+        ),
+      );
+      if (changed.isNotEmpty) {
+        await _pushToAllSyncTargets(links);
+      }
+      _emitFeedback(
+        state.isArabic
+            ? 'تم حذف التصنيف ونقل عناصره إلى "غير مصنف".'
+            : 'Category deleted and its links moved to Uncategorized.',
+      );
+    } catch (e) {
+      emit(state.copyWith(isBusy: false));
+      _emitFeedback('Failed to delete category: $e', isError: true);
+    }
+  }
+
+  Future<void> renameTag(String oldTag, String newTag) async {
+    final cleaned = newTag.trim().replaceFirst(RegExp(r'^#'), '').trim();
+    if (cleaned.isEmpty || cleaned == oldTag) return;
+    emit(state.copyWith(isBusy: true));
+    try {
+      final now = DateTime.now();
+      final changed = <LinkItem>[];
+      for (final item in state.allLinks) {
+        if (item.tags.contains(oldTag)) {
+          final updatedTags = <String>[];
+          for (final t in item.tags) {
+            final replacement = (t == oldTag) ? cleaned : t;
+            if (!updatedTags.contains(replacement)) {
+              updatedTags.add(replacement);
+            }
+          }
+          changed.add(item.copyWith(tags: updatedTags, updatedAt: now));
+        }
+      }
+      if (changed.isNotEmpty) {
+        await _db.updateLinksBatch(changed);
+      }
+      final links = await _db.getAllLinks();
+      emit(
+        state.copyWith(
+          allLinks: links,
+          selectedTag: state.selectedTag == oldTag ? cleaned : state.selectedTag,
+          isBusy: false,
+        ),
+      );
+      if (changed.isNotEmpty) {
+        await _pushToAllSyncTargets(links);
+      }
+      _emitFeedback(
+        state.isArabic
+            ? 'تم تعديل الوسم إلى "#$cleaned".'
+            : 'Tag renamed to "#$cleaned".',
+      );
+    } catch (e) {
+      emit(state.copyWith(isBusy: false));
+      _emitFeedback('Failed to rename tag: $e', isError: true);
+    }
+  }
+
+  Future<void> deleteTag(String tagName) async {
+    emit(state.copyWith(isBusy: true));
+    try {
+      final now = DateTime.now();
+      final changed = <LinkItem>[];
+      for (final item in state.allLinks) {
+        if (item.tags.contains(tagName)) {
+          final updatedTags = item.tags.where((t) => t != tagName).toList();
+          changed.add(item.copyWith(tags: updatedTags, updatedAt: now));
+        }
+      }
+      if (changed.isNotEmpty) {
+        await _db.updateLinksBatch(changed);
+      }
+      final links = await _db.getAllLinks();
+      emit(
+        state.copyWith(
+          allLinks: links,
+          clearTag: state.selectedTag == tagName,
+          isBusy: false,
+        ),
+      );
+      if (changed.isNotEmpty) {
+        await _pushToAllSyncTargets(links);
+      }
+      _emitFeedback(
+        state.isArabic
+            ? 'تم حذف الوسم "#$tagName" من كافة العناصر.'
+            : 'Tag "#$tagName" removed from all links.',
+      );
+    } catch (e) {
+      emit(state.copyWith(isBusy: false));
+      _emitFeedback('Failed to delete tag: $e', isError: true);
+    }
   }
 }

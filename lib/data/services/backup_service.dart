@@ -85,7 +85,7 @@ class BackupService {
       final description = (entry['description'] as String?) ?? '';
       final category = (entry['category'] as String?)?.trim().isNotEmpty == true
           ? entry['category'] as String
-          : 'General';
+          : 'Uncategorized';
       final tags = (entry['tags'] is List)
           ? (entry['tags'] as List)
               .map((e) => e.toString().trim())

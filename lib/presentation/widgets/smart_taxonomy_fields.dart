@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/l10n/app_strings.dart';
+
 /// Category input with:
 /// 1. Live search popup that appears ABOVE the text field as the user types.
 /// 2. Compact horizontal scrollable row of all categories underneath so it
@@ -72,17 +74,17 @@ class _SmartCategoryFieldState extends State<SmartCategoryField> {
                     widget.onChanged?.call(v);
                     setState(() {});
                   },
-                  decoration: const InputDecoration(
-                    labelText: 'Category',
-                    hintText: 'Search or type a category...',
-                    prefixIcon: Icon(Icons.folder_rounded, size: 20),
+                  decoration: InputDecoration(
+                    labelText: context.l10n.category,
+                    hintText: context.l10n.searchOrTypeCategory,
+                    prefixIcon: const Icon(Icons.folder_rounded, size: 20),
                   ),
                 );
               },
               optionsViewBuilder: (context, onSelected, options) {
                 final list = options.toList();
                 return Align(
-                  alignment: Alignment.bottomLeft,
+                  alignment: AlignmentDirectional.bottomStart,
                   child: Material(
                     elevation: 8,
                     borderRadius: BorderRadius.circular(12),
@@ -111,7 +113,7 @@ class _SmartCategoryFieldState extends State<SmartCategoryField> {
                               color: scheme.primary,
                             ),
                             title: Text(
-                              option,
+                              context.l10n.displayCategory(option),
                               style: const TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w500,
@@ -131,7 +133,7 @@ class _SmartCategoryFieldState extends State<SmartCategoryField> {
         if (widget.categories.isNotEmpty) ...[
           const SizedBox(height: 8),
           SizedBox(
-            height: 34,
+            height: 38,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: widget.categories.length,
@@ -141,7 +143,7 @@ class _SmartCategoryFieldState extends State<SmartCategoryField> {
                 final isSelected = cat.toLowerCase() == currentText;
                 return ChoiceChip(
                   label: Text(
-                    cat,
+                    context.l10n.displayCategory(cat),
                     style: const TextStyle(fontSize: 12),
                   ),
                   selected: isSelected,
@@ -287,7 +289,7 @@ class _SmartTagsFieldState extends State<SmartTagsField> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.only(left: 2, bottom: 6),
+          padding: const EdgeInsetsDirectional.only(start: 2, bottom: 6),
           child: Row(
             children: [
               Icon(
@@ -297,7 +299,7 @@ class _SmartTagsFieldState extends State<SmartTagsField> {
               ),
               const SizedBox(width: 6),
               Text(
-                'Tags',
+                context.l10n.tagsLabel,
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
@@ -407,9 +409,9 @@ class _SmartTagsFieldState extends State<SmartTagsField> {
                                       ),
                                       hintText: widget.selectedTags.isEmpty
                                           ? (widget.isMobile
-                                              ? 'Type a tag...'
-                                              : 'Type a tag & press Enter or comma...')
-                                          : 'Add tag...',
+                                              ? context.l10n.typeTagHintMobile
+                                              : context.l10n.typeTagHintDesktop)
+                                          : context.l10n.addTagHint,
                                       hintStyle: TextStyle(
                                         fontSize: 13,
                                         color: scheme.onSurfaceVariant
@@ -447,7 +449,7 @@ class _SmartTagsFieldState extends State<SmartTagsField> {
               optionsViewBuilder: (context, onSelected, options) {
                 final list = options.toList();
                 return Align(
-                  alignment: Alignment.bottomLeft,
+                  alignment: AlignmentDirectional.bottomStart,
                   child: Material(
                     elevation: 8,
                     borderRadius: BorderRadius.circular(12),
@@ -496,7 +498,7 @@ class _SmartTagsFieldState extends State<SmartTagsField> {
         if (availableSuggestions.isNotEmpty) ...[
           const SizedBox(height: 8),
           SizedBox(
-            height: 32,
+            height: 36,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: availableSuggestions.length,

@@ -102,7 +102,7 @@ class LinkItem extends Equatable {
       url: map['url'] as String,
       title: (map['title'] as String?) ?? '',
       description: (map['description'] as String?) ?? '',
-      category: (map['category'] as String?) ?? 'General',
+      category: (map['category'] as String?) ?? 'Uncategorized',
       tags: parsedTags,
       thumbnailUrl: map['thumbnail_url'] as String?,
       thumbnailLocalPath: map['thumbnail_local_path'] as String?,

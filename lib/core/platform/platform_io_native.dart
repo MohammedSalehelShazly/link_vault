@@ -8,6 +8,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 bool get isAndroidNative => Platform.isAndroid;
 bool get isWindowsOrLinuxNative => Platform.isWindows || Platform.isLinux;
+bool get isDesktopNative =>
+    Platform.isMacOS || Platform.isWindows || Platform.isLinux;
 
 Future<void> initDesktopSqlite() async {
   if (Platform.isWindows || Platform.isLinux) {
@@ -19,6 +21,37 @@ Future<void> initDesktopSqlite() async {
 Future<String?> getAppSupportPath() async {
   final dir = await getApplicationSupportDirectory();
   return dir.path;
+}
+
+Future<String?> getDefaultLocalSyncFilePath() async {
+  final docsDir = await getApplicationDocumentsDirectory();
+  final separator = Platform.pathSeparator;
+  return '${docsDir.path}${separator}LinkVault${separator}link_vault_data.json';
+}
+
+Future<bool> openContainingFolder(String filePath) async {
+  try {
+    final file = File(filePath);
+    if (!await file.parent.exists()) {
+      await file.parent.create(recursive: true);
+    }
+    if (Platform.isMacOS) {
+      final args = await file.exists() ? ['-R', filePath] : [file.parent.path];
+      await Process.run('open', args);
+      return true;
+    }
+    if (Platform.isWindows) {
+      final args =
+          await file.exists() ? ['/select,', filePath] : [file.parent.path];
+      await Process.run('explorer', args);
+      return true;
+    }
+    if (Platform.isLinux) {
+      await Process.run('xdg-open', [file.parent.path]);
+      return true;
+    }
+  } catch (_) {}
+  return false;
 }
 
 Future<void> ensureDirectoryExists(String dirPath) async {

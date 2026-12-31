@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../core/l10n/app_strings.dart';
 import '../../data/models/link_item.dart';
 import '../../data/services/link_preview_service.dart';
 import '../../logic/links_cubit.dart';
@@ -94,18 +95,17 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _confirmDelete(BuildContext context, LinkItem item) async {
     final cubit = context.read<LinksCubit>();
+    final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        title: const Text('Delete Link?'),
-        content: Text(
-          'This will permanently remove "${item.title}" and its cached thumbnail.',
-        ),
+        title: Text(l10n.deleteLinkTitle),
+        content: Text(l10n.deleteLinkBody(item.title)),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -113,7 +113,7 @@ class _HomeScreenState extends State<HomeScreen> {
               foregroundColor: Theme.of(ctx).colorScheme.onError,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Delete'),
+            child: Text(l10n.delete),
           ),
         ],
       ),
@@ -160,7 +160,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     onPressed:
                         state.isBusy ? null : () => _openAddDialog(context),
                     icon: const Icon(Icons.add_rounded),
-                    label: const Text('Add Link'),
+                    label: Text(context.l10n.addLink),
                   );
                 },
               )
@@ -228,7 +228,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                 crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
                                   Text(
-                                    'Showing ${links.length} of ${state.allLinks.length}',
+                                    context.l10n.showingCount(
+                                      links.length,
+                                      state.allLinks.length,
+                                    ),
                                     style: TextStyle(
                                       fontSize: 12.5,
                                       color: scheme.onSurfaceVariant,
@@ -237,7 +240,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   if (state.selectedCategory != null)
                                     InputChip(
                                       label: Text(
-                                        'Category: ${state.selectedCategory}',
+                                        '${context.l10n.category}: ${context.l10n.displayCategory(state.selectedCategory!)}',
                                         style: const TextStyle(fontSize: 12),
                                       ),
                                       visualDensity: VisualDensity.compact,
@@ -258,7 +261,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     style: TextButton.styleFrom(
                                       visualDensity: VisualDensity.compact,
                                     ),
-                                    child: const Text('Clear all'),
+                                    child: Text(context.l10n.clearAll),
                                   ),
                                 ],
                               ),
@@ -393,15 +396,19 @@ class _HomeScreenState extends State<HomeScreen> {
     required double horizontalPadding,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final l10n = context.l10n;
     final searchField = SizedBox(
-      height: 42,
+      height: 44,
       child: TextField(
         controller: _searchCtrl,
         onChanged: cubit.setSearchQuery,
         decoration: InputDecoration(
-          hintText: isPhone
-              ? 'Search links or tags...'
-              : 'Search title, description, URL, or tags...',
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 10,
+          ),
+          hintText: isPhone ? l10n.searchHintPhone : l10n.searchHintDesktop,
           prefixIcon: const Icon(Icons.search_rounded, size: 20),
           suffixIcon: state.searchQuery.isNotEmpty
               ? IconButton(
@@ -418,7 +425,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final sortDropdown = DropdownButtonHideUnderline(
       child: Container(
-        height: 40,
+        height: 44,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(10),
@@ -429,22 +436,23 @@ class _HomeScreenState extends State<HomeScreen> {
           onChanged: (v) {
             if (v != null) cubit.setSortOrder(v);
           },
-          items: const [
+          items: [
             DropdownMenuItem(
               value: LinkSortOrder.newest,
-              child: Text('Newest', style: TextStyle(fontSize: 13)),
+              child: Text(l10n.sortNewest, style: const TextStyle(fontSize: 13)),
             ),
             DropdownMenuItem(
               value: LinkSortOrder.oldest,
-              child: Text('Oldest', style: TextStyle(fontSize: 13)),
+              child: Text(l10n.sortOldest, style: const TextStyle(fontSize: 13)),
             ),
             DropdownMenuItem(
               value: LinkSortOrder.titleAsc,
-              child: Text('Title A-Z', style: TextStyle(fontSize: 13)),
+              child:
+                  Text(l10n.sortTitleAsc, style: const TextStyle(fontSize: 13)),
             ),
             DropdownMenuItem(
               value: LinkSortOrder.custom,
-              child: Text('Custom', style: TextStyle(fontSize: 13)),
+              child: Text(l10n.sortCustom, style: const TextStyle(fontSize: 13)),
             ),
           ],
         ),
@@ -452,7 +460,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     final viewToggle = IconButton.outlined(
-      tooltip: state.isGridView ? 'Switch to List view' : 'Switch to Grid view',
+      tooltip: state.isGridView ? l10n.switchToList : l10n.switchToGrid,
       onPressed: cubit.toggleViewMode,
       icon: Icon(
         state.isGridView
@@ -482,17 +490,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 Row(
                   children: [
                     IconButton(
-                      tooltip: 'Categories & Tags',
+                      tooltip: l10n.categoriesAndTags,
                       onPressed: () => _scaffoldKey.currentState?.openDrawer(),
                       icon: const Icon(Icons.menu_rounded),
                     ),
                     const SizedBox(width: 2),
                     Expanded(
                       child: Text(
-                        state.selectedCategory ??
-                            (state.selectedTag != null
+                        state.selectedCategory != null
+                            ? l10n.displayCategory(state.selectedCategory!)
+                            : (state.selectedTag != null
                                 ? '#${state.selectedTag}'
-                                : 'Link vault'),
+                                : l10n.appTitle),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -514,7 +523,7 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 if (useDrawer) ...[
                   IconButton(
-                    tooltip: 'Categories & Tags',
+                    tooltip: l10n.categoriesAndTags,
                     onPressed: () => _scaffoldKey.currentState?.openDrawer(),
                     icon: const Icon(Icons.menu_rounded),
                   ),
@@ -527,12 +536,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 viewToggle,
                 const SizedBox(width: 10),
                 SizedBox(
-                  height: 42,
+                  height: 44,
                   child: FilledButton.icon(
                     onPressed:
                         state.isBusy ? null : () => _openAddDialog(context),
                     icon: const Icon(Icons.add_rounded, size: 19),
-                    label: const Text('Add Link'),
+                    label: Text(l10n.addLink),
                   ),
                 ),
               ],
@@ -640,15 +649,17 @@ class _EmptyState extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             Text(
-              hasFilters ? 'No matching links found' : 'Your Link vault is empty',
+              hasFilters
+                  ? context.l10n.noMatchingLinks
+                  : context.l10n.vaultEmpty,
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 6),
             Text(
               hasFilters
-                  ? 'Try adjusting your search query or clearing active filters.'
-                  : 'Add your first link to automatically fetch its preview and cache its thumbnail locally.',
+                  ? context.l10n.noMatchingHint
+                  : context.l10n.vaultEmptyHint,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
             ),
@@ -656,13 +667,13 @@ class _EmptyState extends StatelessWidget {
             if (hasFilters)
               OutlinedButton(
                 onPressed: onClearFilters,
-                child: const Text('Clear Filters'),
+                child: Text(context.l10n.clearFilters),
               )
             else
               FilledButton.icon(
                 onPressed: onAdd,
                 icon: const Icon(Icons.add_rounded),
-                label: const Text('Add First Link'),
+                label: Text(context.l10n.addFirstLink),
               ),
           ],
         ),
@@ -689,6 +700,7 @@ class _ReorderBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     return Container(
       padding: EdgeInsets.symmetric(
         horizontal: horizontalPadding,
@@ -714,7 +726,7 @@ class _ReorderBanner extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  isPhone ? 'Reorder ($count)' : 'Reorder Mode ($count items)',
+                  l10n.reorderModeTitle(count, isPhone),
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w700,
@@ -723,7 +735,7 @@ class _ReorderBanner extends StatelessWidget {
                 ),
                 if (!isPhone)
                   Text(
-                    'Drag items by the handle to rearrange, then tap Save Order.',
+                    l10n.reorderModeHint,
                     style: TextStyle(
                       fontSize: 11.5,
                       color: scheme.onPrimaryContainer.withAlpha(200),
@@ -734,13 +746,13 @@ class _ReorderBanner extends StatelessWidget {
           ),
           TextButton(
             onPressed: onCancel,
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           const SizedBox(width: 6),
           FilledButton.icon(
             onPressed: onSave,
             icon: const Icon(Icons.check_rounded, size: 18),
-            label: Text(isPhone ? 'Save' : 'Save Order'),
+            label: Text(isPhone ? l10n.save : l10n.saveOrder),
           ),
         ],
       ),
@@ -861,7 +873,7 @@ class _ReorderItemTile extends StatelessWidget {
                               borderRadius: BorderRadius.circular(5),
                             ),
                             child: Text(
-                              item.category,
+                              context.l10n.displayCategory(item.category),
                               style: TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w600,
