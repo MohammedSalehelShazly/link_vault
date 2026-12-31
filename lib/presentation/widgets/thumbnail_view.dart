@@ -1,14 +1,14 @@
-import 'dart:io';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-/// Displays a cached local thumbnail, falling back to a remote URL or a styled
-/// gradient placeholder.
-///
-/// When [adaptive] is true, the widget adapts to the image's natural aspect
-/// ratio (like WhatsApp link cards): portrait Reels expand vertically to show
-/// the full image without cropping, landscape images fit cleanly, and small
-/// icons/thumbnails stay compact without ugly upscaling.
+import '../../core/platform/platform_io.dart';
+import '../../data/services/link_preview_service.dart';
+
+/// Displays a cached local thumbnail (disk file on native or inline Base64 data
+/// URI on web), falling back to a remote URL (proxied via Cloudflare Worker on
+/// web when configured) or a styled gradient placeholder.
 class ThumbnailView extends StatefulWidget {
   const ThumbnailView({
     super.key,
@@ -40,23 +40,57 @@ class _ThumbnailViewState extends State<ThumbnailView> {
   ImageStreamListener? _listener;
   Size? _naturalSize;
   bool _hasLoadError = false;
+  Uint8List? _decodedDataBytes;
+
+  Uint8List? _tryDecodeDataUri(String? path) {
+    if (path == null || !path.startsWith('data:image/')) return null;
+    final comma = path.indexOf(',');
+    if (comma == -1) return null;
+    try {
+      return base64Decode(path.substring(comma + 1));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String? get _effectiveNetworkUrl {
+    final raw = widget.networkUrl?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    return LinkPreviewService.resolveWebImageUrl(raw);
+  }
 
   ImageProvider? _resolveProvider() {
-    if (widget.localPath != null && widget.localPath!.isNotEmpty) {
-      final file = File(widget.localPath!);
-      if (file.existsSync()) {
-        return FileImage(file);
-      }
+    if (_decodedDataBytes != null && _decodedDataBytes!.isNotEmpty) {
+      return MemoryImage(_decodedDataBytes!);
     }
-    if (widget.networkUrl != null && widget.networkUrl!.isNotEmpty) {
-      return NetworkImage(widget.networkUrl!);
+    if (widget.localPath != null &&
+        widget.localPath!.isNotEmpty &&
+        !widget.localPath!.startsWith('data:image/')) {
+      final provider = localFileImageProvider(widget.localPath!);
+      if (provider != null) return provider;
+    }
+    final netUrl = _effectiveNetworkUrl;
+    if (netUrl != null) {
+      return NetworkImage(netUrl);
     }
     return null;
+  }
+
+  bool get _hasAnyImageSource {
+    if (_decodedDataBytes != null && _decodedDataBytes!.isNotEmpty) return true;
+    if (widget.localPath != null &&
+        widget.localPath!.isNotEmpty &&
+        !widget.localPath!.startsWith('data:image/') &&
+        localFileExistsSync(widget.localPath!)) {
+      return true;
+    }
+    return _effectiveNetworkUrl != null;
   }
 
   @override
   void initState() {
     super.initState();
+    _decodedDataBytes = _tryDecodeDataUri(widget.localPath);
     _resolveImageMetrics();
   }
 
@@ -66,6 +100,7 @@ class _ThumbnailViewState extends State<ThumbnailView> {
     if (oldWidget.localPath != widget.localPath ||
         oldWidget.networkUrl != widget.networkUrl ||
         oldWidget.adaptive != widget.adaptive) {
+      _decodedDataBytes = _tryDecodeDataUri(widget.localPath);
       _naturalSize = null;
       _hasLoadError = false;
       _resolveImageMetrics();
@@ -124,14 +159,7 @@ class _ThumbnailViewState extends State<ThumbnailView> {
       );
     }
 
-    final hasImage =
-        !_hasLoadError &&
-        ((widget.localPath != null &&
-                widget.localPath!.isNotEmpty &&
-                File(widget.localPath!).existsSync()) ||
-            (widget.networkUrl != null && widget.networkUrl!.isNotEmpty));
-
-    if (!hasImage) {
+    if (_hasLoadError || !_hasAnyImageSource) {
       return ClipRRect(
         borderRadius: widget.borderRadius,
         child: SizedBox(
@@ -146,9 +174,8 @@ class _ThumbnailViewState extends State<ThumbnailView> {
       borderRadius: widget.borderRadius,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final cardWidth = constraints.maxWidth.isFinite
-              ? constraints.maxWidth
-              : 320.0;
+          final cardWidth =
+              constraints.maxWidth.isFinite ? constraints.maxWidth : 320.0;
           final isDark = Theme.of(context).brightness == Brightness.dark;
           final backdropColor =
               isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9);
@@ -165,10 +192,8 @@ class _ThumbnailViewState extends State<ThumbnailView> {
           final natW = _naturalSize!.width;
           final natH = _naturalSize!.height;
 
-          // Small icon/thumbnail (e.g. <= 200px wide): keep compact, centered, no blurry upscaling
           if (natW < 220 && natH < 220) {
-            final compactHeight =
-                natH.clamp(110.0, 165.0);
+            final compactHeight = natH.clamp(110.0, 165.0);
             return Container(
               width: double.infinity,
               height: compactHeight,
@@ -180,16 +205,12 @@ class _ThumbnailViewState extends State<ThumbnailView> {
             );
           }
 
-          // Natural proportional height for landscape, square, and portrait (Reels)
           final aspectRatio = natW / natH;
           final naturalHeight = cardWidth / aspectRatio;
           final clampedHeight = naturalHeight.clamp(
             widget.minAdaptiveHeight,
             widget.maxAdaptiveHeight,
           );
-
-          // If image is taller than maxAdaptiveHeight, use BoxFit.contain so
-          // the entire image stays visible without cutting off heads or text.
           final useContain = naturalHeight > widget.maxAdaptiveHeight;
 
           return Container(
@@ -207,25 +228,35 @@ class _ThumbnailViewState extends State<ThumbnailView> {
   }
 
   Widget _buildRawImage(BuildContext context, {required BoxFit fit}) {
-    if (widget.localPath != null && widget.localPath!.isNotEmpty) {
-      final file = File(widget.localPath!);
-      if (file.existsSync()) {
-        return Image.file(
-          file,
-          fit: fit,
-          width: double.infinity,
-          height: double.infinity,
-          errorBuilder: (_, __, ___) => _buildNetworkOrPlaceholder(context, fit),
-        );
-      }
+    if (_decodedDataBytes != null && _decodedDataBytes!.isNotEmpty) {
+      return Image.memory(
+        _decodedDataBytes!,
+        fit: fit,
+        width: double.infinity,
+        height: double.infinity,
+        errorBuilder: (_, __, ___) => _buildNetworkOrPlaceholder(context, fit),
+      );
     }
+
+    if (widget.localPath != null &&
+        widget.localPath!.isNotEmpty &&
+        !widget.localPath!.startsWith('data:image/') &&
+        localFileExistsSync(widget.localPath!)) {
+      return buildLocalFileImage(
+        widget.localPath!,
+        fit: fit,
+        errorBuilder: (_, __, ___) => _buildNetworkOrPlaceholder(context, fit),
+      );
+    }
+
     return _buildNetworkOrPlaceholder(context, fit);
   }
 
   Widget _buildNetworkOrPlaceholder(BuildContext context, BoxFit fit) {
-    if (widget.networkUrl != null && widget.networkUrl!.isNotEmpty) {
+    final netUrl = _effectiveNetworkUrl;
+    if (netUrl != null) {
       return Image.network(
-        widget.networkUrl!,
+        netUrl,
         fit: fit,
         width: double.infinity,
         height: double.infinity,

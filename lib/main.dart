@@ -1,9 +1,7 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'core/platform/platform_io.dart';
 import 'core/theme/app_theme.dart';
 import 'data/datasources/link_local_db.dart';
 import 'data/services/backup_service.dart';
@@ -14,13 +12,9 @@ import 'data/services/thumbnail_cache_service.dart';
 import 'logic/links_cubit.dart';
 import 'presentation/screens/home_screen.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  if (Platform.isWindows || Platform.isLinux) {
-    sqfliteFfiInit();
-    databaseFactory = databaseFactoryFfi;
-  }
+  await initDesktopSqlite();
 
   final db = LinkLocalDb();
   final cacheService = ThumbnailCacheService();

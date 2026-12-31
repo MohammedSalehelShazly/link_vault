@@ -1,11 +1,13 @@
-import 'dart:io';
+import 'dart:convert';
 
 import 'package:equatable/equatable.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
+import '../core/platform/platform_io.dart';
 import '../data/datasources/link_local_db.dart';
 import '../data/models/link_item.dart';
 import '../data/services/backup_service.dart';
@@ -768,9 +770,20 @@ class LinksCubit extends Cubit<LinksState> {
 
     try {
       final timestamp = DateTime.now().toIso8601String().split('T').first;
+      final fileName = 'link_vault_backup_$timestamp.json';
+
+      if (kIsWeb) {
+        emit(state.copyWith(isBusy: true));
+        final jsonStr = await _backupService.exportToJson(state.allLinks);
+        await downloadTextFileOnWeb(fileName, jsonStr);
+        emit(state.copyWith(isBusy: false));
+        _emitFeedback('Exported ${state.allLinks.length} links to JSON.');
+        return;
+      }
+
       final outputPath = await FilePicker.platform.saveFile(
         dialogTitle: 'Export LinkVault Backup',
-        fileName: 'link_vault_backup_$timestamp.json',
+        fileName: fileName,
         type: FileType.custom,
         allowedExtensions: const ['json'],
       );
@@ -778,7 +791,7 @@ class LinksCubit extends Cubit<LinksState> {
 
       emit(state.copyWith(isBusy: true));
       final jsonStr = await _backupService.exportToJson(state.allLinks);
-      await File(outputPath).writeAsString(jsonStr, flush: true);
+      await writeLocalTextFile(outputPath, jsonStr);
       emit(state.copyWith(isBusy: false));
       _emitFeedback('Exported ${state.allLinks.length} links to JSON.');
     } catch (e) {
@@ -793,12 +806,23 @@ class LinksCubit extends Cubit<LinksState> {
         dialogTitle: 'Import LinkVault JSON Backup',
         type: FileType.custom,
         allowedExtensions: const ['json'],
+        withData: kIsWeb,
       );
-      final path = picked?.files.single.path;
-      if (path == null) return;
+      if (picked == null || picked.files.isEmpty) return;
+
+      String? rawJson;
+      if (kIsWeb) {
+        final bytes = picked.files.single.bytes;
+        if (bytes == null) return;
+        rawJson = utf8.decode(bytes);
+      } else {
+        final path = picked.files.single.path;
+        if (path == null) return;
+        rawJson = await readLocalTextFile(path);
+      }
+      if (rawJson == null || rawJson.isEmpty) return;
 
       emit(state.copyWith(isBusy: true));
-      final rawJson = await File(path).readAsString();
       final existingUrls =
           state.allLinks.map((e) => e.url.toLowerCase()).toSet();
 

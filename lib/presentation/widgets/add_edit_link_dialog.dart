@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../data/models/link_item.dart';
@@ -125,9 +128,33 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
     final result = await FilePicker.platform.pickFiles(
       dialogTitle: 'Choose Custom Thumbnail',
       type: FileType.image,
+      withData: kIsWeb,
     );
-    final path = result?.files.single.path;
-    if (path != null && mounted) {
+    if (result == null || result.files.isEmpty || !mounted) return;
+
+    if (kIsWeb) {
+      final file = result.files.single;
+      final bytes = file.bytes;
+      if (bytes == null || bytes.isEmpty) return;
+      final ext = (file.extension ?? 'jpg').toLowerCase();
+      final mime = ext == 'png'
+          ? 'image/png'
+          : ext == 'webp'
+              ? 'image/webp'
+              : ext == 'gif'
+                  ? 'image/gif'
+                  : 'image/jpeg';
+      final dataUri = 'data:$mime;base64,${base64Encode(bytes)}';
+      setState(() {
+        _pickedLocalImagePath = dataUri;
+        _thumbnailUrl = null;
+        _removeThumbnail = false;
+      });
+      return;
+    }
+
+    final path = result.files.single.path;
+    if (path != null) {
       setState(() {
         _pickedLocalImagePath = path;
         _thumbnailUrl = null;

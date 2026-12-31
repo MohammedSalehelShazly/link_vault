@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
@@ -31,6 +32,29 @@ class LinkPreviewService {
 
   final Dio _dio;
 
+  /// Optional Cloudflare Worker base URL injected at build time for Flutter Web
+  /// (`--dart-define=PREVIEW_WORKER_URL=...`).
+  static const String workerBaseUrl = String.fromEnvironment(
+    'PREVIEW_WORKER_URL',
+  );
+
+  /// Routes remote image URLs through the Cloudflare Worker `/image` proxy on
+  /// Web so CORS-restricted thumbnails (e.g. Instagram/Facebook CDN) load cleanly.
+  static String resolveWebImageUrl(String imageUrl) {
+    if (!kIsWeb) return imageUrl;
+    final base = workerBaseUrl.trim();
+    if (base.isEmpty) return imageUrl;
+    final cleanBase = base.endsWith('/') ? base.substring(0, base.length - 1) : base;
+    if (imageUrl.startsWith(cleanBase)) return imageUrl;
+    final parsed = Uri.tryParse(cleanBase);
+    if (parsed == null || parsed.host.isEmpty) return imageUrl;
+    final proxied = parsed.replace(
+      path: '/image',
+      queryParameters: {'url': imageUrl},
+    );
+    return proxied.toString();
+  }
+
   static const _whatsappHeaders = <String, String>{
     'User-Agent': 'WhatsApp/2.23.20.0',
     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -60,10 +84,11 @@ class LinkPreviewService {
   String normalizeUrl(String rawUrl) {
     final trimmed = rawUrl.trim();
     if (trimmed.isEmpty) return '';
-    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-      return 'https://$trimmed';
+    final parsed = Uri.tryParse(trimmed);
+    if (parsed != null && parsed.hasScheme) {
+      return trimmed;
     }
-    return trimmed;
+    return Uri(scheme: 'https', host: trimmed).toString();
   }
 
   bool _isSocialPlatform(String host) {
@@ -86,6 +111,10 @@ class LinkPreviewService {
     final uri = Uri.tryParse(normalized);
     if (uri == null || uri.host.isEmpty) {
       throw const FormatException('Please enter a valid URL.');
+    }
+
+    if (kIsWeb) {
+      return _fetchViaCloudflareWorker(normalized, uri);
     }
 
     // Social platforms serve full Open Graph previews to WhatsApp / Facebook
@@ -328,6 +357,54 @@ class LinkPreviewService {
       }
     }
     return null;
+  }
+
+  Future<LinkPreviewResult> _fetchViaCloudflareWorker(
+    String normalizedUrl,
+    Uri uri,
+  ) async {
+    final base = workerBaseUrl.trim();
+    if (base.isEmpty) {
+      return LinkPreviewResult(
+        normalizedUrl: normalizedUrl,
+        title: uri.host.replaceFirst(RegExp(r'^www\.'), ''),
+        description: '',
+      );
+    }
+
+    try {
+      final cleanBase =
+          base.endsWith('/') ? base.substring(0, base.length - 1) : base;
+      final baseUri = Uri.parse(cleanBase);
+      final endpoint = baseUri.replace(
+        path: '/preview',
+        queryParameters: {'url': normalizedUrl},
+      );
+
+      final res = await _dio.get<Map<String, dynamic>>(endpoint.toString());
+      final data = res.data;
+      if (data != null) {
+        final title = (data['title'] as String?)?.trim() ?? '';
+        final description = (data['description'] as String?)?.trim() ?? '';
+        final imageUrl = (data['imageUrl'] as String?)?.trim();
+        return LinkPreviewResult(
+          normalizedUrl: normalizedUrl,
+          title: title.isNotEmpty
+              ? title
+              : uri.host.replaceFirst(RegExp(r'^www\.'), ''),
+          description: description,
+          imageUrl: (imageUrl != null && imageUrl.isNotEmpty) ? imageUrl : null,
+        );
+      }
+    } catch (_) {
+      // Fall back gracefully to domain title
+    }
+
+    return LinkPreviewResult(
+      normalizedUrl: normalizedUrl,
+      title: uri.host.replaceFirst(RegExp(r'^www\.'), ''),
+      description: '',
+    );
   }
 
   String? _firstNonEmpty(List<String?> values) {

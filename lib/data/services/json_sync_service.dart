@@ -1,10 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/platform/platform_io.dart';
 import '../models/link_item.dart';
 import 'thumbnail_cache_service.dart';
 
@@ -64,17 +65,29 @@ class JsonSyncService {
   final _uuid = const Uuid();
 
   static const _configFileName = 'link_vault_sync_config.json';
+  static const _webConfigKey = 'link_vault_sync_config_v1';
 
-  Future<File> get _configFile async {
-    final supportDir = await getApplicationSupportDirectory();
-    return File(p.join(supportDir.path, _configFileName));
+  Future<String?> _getConfigFilePath() async {
+    final supportPath = await getAppSupportPath();
+    if (supportPath == null) return null;
+    return p.join(supportPath, _configFileName);
   }
 
   Future<SyncConfig> loadConfig() async {
     try {
-      final file = await _configFile;
-      if (!await file.exists()) return const SyncConfig();
-      final decoded = jsonDecode(await file.readAsString());
+      String? rawText;
+      if (kIsWeb) {
+        final prefs = await SharedPreferences.getInstance();
+        rawText = prefs.getString(_webConfigKey);
+      } else {
+        final path = await _getConfigFilePath();
+        if (path != null) {
+          rawText = await readLocalTextFile(path);
+        }
+      }
+      if (rawText == null || rawText.isEmpty) return const SyncConfig();
+
+      final decoded = jsonDecode(rawText);
       if (decoded is! Map<String, dynamic>) return const SyncConfig();
 
       final rawDeleted = decoded['deletedIds'];
@@ -101,7 +114,6 @@ class JsonSyncService {
   }
 
   Future<void> saveConfig(SyncConfig config) async {
-    final file = await _configFile;
     final payload = {
       'syncFilePath': config.syncFilePath,
       'lastSyncedAt': config.lastSyncedAt?.toIso8601String(),
@@ -110,10 +122,16 @@ class JsonSyncService {
           entry.key: entry.value.toIso8601String(),
       },
     };
-    await file.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(payload),
-      flush: true,
-    );
+    final encoded = const JsonEncoder.withIndent('  ').convert(payload);
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_webConfigKey, encoded);
+      return;
+    }
+    final path = await _getConfigFilePath();
+    if (path != null) {
+      await writeLocalTextFile(path, encoded);
+    }
   }
 
   Future<String> buildSyncJsonString({
@@ -152,15 +170,12 @@ class JsonSyncService {
     required List<LinkItem> links,
     required Map<String, DateTime> deletedIds,
   }) async {
+    if (kIsWeb) return;
     final jsonString = await buildSyncJsonString(
       links: links,
       deletedIds: deletedIds,
     );
-    final target = File(filePath);
-    if (!await target.parent.exists()) {
-      await target.parent.create(recursive: true);
-    }
-    await target.writeAsString(jsonString, flush: true);
+    await writeLocalTextFile(filePath, jsonString);
   }
 
   Future<SyncMergeResult> mergeWithSyncFile({
@@ -168,8 +183,7 @@ class JsonSyncService {
     required List<LinkItem> localLinks,
     required Map<String, DateTime> localDeletedIds,
   }) async {
-    final file = File(filePath);
-    if (!await file.exists()) {
+    if (kIsWeb) {
       return SyncMergeResult(
         itemsToUpsertLocally: const [],
         idsToDeleteLocally: const [],
@@ -181,7 +195,7 @@ class JsonSyncService {
       );
     }
 
-    final rawText = (await file.readAsString()).trim();
+    final rawText = (await readLocalTextFile(filePath))?.trim() ?? '';
     return mergeWithRawJson(
       rawJson: rawText,
       localLinks: localLinks,
@@ -243,7 +257,6 @@ class JsonSyncService {
     int updated = 0;
     int removed = 0;
 
-    // 1. Remove locally any item deleted more recently on another device
     for (final local in localLinks) {
       final deletedAt = mergedDeleted[local.id];
       if (deletedAt != null && !local.updatedAt.isAfter(deletedAt)) {
@@ -253,7 +266,6 @@ class JsonSyncService {
       }
     }
 
-    // 2. Merge remote items into local
     for (final entry in rawItems) {
       if (entry is! Map<String, dynamic>) continue;
       final url = (entry['url'] as String?)?.trim() ?? '';
@@ -301,8 +313,9 @@ class JsonSyncService {
       final thumbnailExt = entry['thumbnailExt'] as String?;
 
       String? localThumbPath = existingLocal?.thumbnailLocalPath;
-      final hasValidLocalThumb =
-          localThumbPath != null && File(localThumbPath).existsSync();
+      final hasValidLocalThumb = localThumbPath != null &&
+          (localThumbPath.startsWith('data:image/') ||
+              localFileExistsSync(localThumbPath));
 
       if (!hasValidLocalThumb ||
           (existingLocal != null && thumbnailUrl != existingLocal.thumbnailUrl)) {

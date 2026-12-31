@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../core/platform/platform_io.dart';
 
 class GoogleDriveAuthState {
   const GoogleDriveAuthState({
@@ -67,12 +68,10 @@ class GoogleDriveAuthState {
 
 /// Direct online Google Drive API v3 sync service.
 ///
-/// - On Android: uses native `google_sign_in` (one-tap Google Account Picker,
-///   no Client ID/Secret input required, no loopback browser issues).
-/// - On macOS / Desktop: uses OAuth 2.0 loopback flow, automatically reading
-///   build-time `--dart-define=GDRIVE_CLIENT_ID=...` & `GDRIVE_CLIENT_SECRET=...`
-///   when available (for one-tap sign-in), or falling back to user-provided
-///   Desktop OAuth credentials.
+/// - On Android: uses native `google_sign_in` (one-tap Google Account Picker).
+/// - On Web: uses `google_sign_in` with `--dart-define=GDRIVE_WEB_CLIENT_ID=...`.
+/// - On macOS / Windows / Linux: uses OAuth 2.0 loopback flow with optional
+///   `--dart-define=GDRIVE_CLIENT_ID=...` & `GDRIVE_CLIENT_SECRET=...`.
 class GoogleDriveSyncService {
   GoogleDriveSyncService({Dio? dio})
       : _dio = dio ??
@@ -85,12 +84,14 @@ class GoogleDriveSyncService {
 
   final Dio _dio;
   static const _authFileName = 'link_vault_gdrive_auth.json';
+  static const _webAuthKey = 'link_vault_gdrive_auth_v1';
   static const _syncFileName = 'link_vault_sync.json';
   static const _folderName = 'LinkVault';
 
   static const _envDesktopClientId = String.fromEnvironment('GDRIVE_CLIENT_ID');
   static const _envDesktopClientSecret =
       String.fromEnvironment('GDRIVE_CLIENT_SECRET');
+  static const _envWebClientId = String.fromEnvironment('GDRIVE_WEB_CLIENT_ID');
 
   static final String _driveScope =
       Uri.https('www.googleapis.com', '/auth/drive.file').toString();
@@ -98,42 +99,47 @@ class GoogleDriveSyncService {
       Uri.https('www.googleapis.com', '/auth/userinfo.email').toString();
 
   late final GoogleSignIn _googleSignIn = GoogleSignIn(
+    clientId: (kIsWeb && _envWebClientId.trim().isNotEmpty)
+        ? _envWebClientId.trim()
+        : null,
     scopes: <String>[_driveScope, _emailScope],
   );
 
   GoogleDriveAuthState _auth = const GoogleDriveAuthState();
   GoogleDriveAuthState get authState => _auth;
-  HttpServer? _activeServer;
 
   bool get hasEmbeddedDesktopCredentials =>
       _envDesktopClientId.trim().isNotEmpty &&
       _envDesktopClientSecret.trim().isNotEmpty;
 
-  /// True on Android (native Google Sign-In) or Desktop when OAuth credentials
-  /// were embedded at build time via `--dart-define`.
+  bool get hasWebClientId => _envWebClientId.trim().isNotEmpty;
+
+  /// True on Android, Web (when Web Client ID is configured), or Desktop when
+  /// OAuth credentials were embedded at build time via `--dart-define`.
   bool get supportsOneTapSignIn =>
-      Platform.isAndroid || hasEmbeddedDesktopCredentials;
+      isAndroidNative || kIsWeb || hasEmbeddedDesktopCredentials;
 
-  Future<void> _closeActiveServer() async {
-    final existing = _activeServer;
-    _activeServer = null;
-    if (existing != null) {
-      try {
-        await existing.close(force: true);
-      } catch (_) {}
-    }
-  }
-
-  Future<File> get _authFile async {
-    final dir = await getApplicationSupportDirectory();
-    return File(p.join(dir.path, _authFileName));
+  Future<String?> _getAuthFilePath() async {
+    final supportPath = await getAppSupportPath();
+    if (supportPath == null) return null;
+    return p.join(supportPath, _authFileName);
   }
 
   Future<GoogleDriveAuthState> loadAuth() async {
     try {
-      final file = await _authFile;
-      if (await file.exists()) {
-        final map = jsonDecode(await file.readAsString());
+      String? rawText;
+      if (kIsWeb) {
+        final prefs = await SharedPreferences.getInstance();
+        rawText = prefs.getString(_webAuthKey);
+      } else {
+        final path = await _getAuthFilePath();
+        if (path != null) {
+          rawText = await readLocalTextFile(path);
+        }
+      }
+
+      if (rawText != null && rawText.isNotEmpty) {
+        final map = jsonDecode(rawText);
         if (map is Map<String, dynamic>) {
           _auth = GoogleDriveAuthState(
             clientId: map['clientId'] as String?,
@@ -156,8 +162,7 @@ class GoogleDriveSyncService {
       _auth = const GoogleDriveAuthState();
     }
 
-    // On Android, restore the native Google Sign-In session silently on startup.
-    if (Platform.isAndroid) {
+    if (isAndroidNative || (kIsWeb && hasWebClientId)) {
       try {
         final account = await _googleSignIn.signInSilently();
         if (account != null) {
@@ -171,16 +176,13 @@ class GoogleDriveSyncService {
         } else if (_auth.isNativeGoogleSignIn) {
           _auth = _auth.copyWith(isNativeGoogleSignIn: false, accessToken: '');
         }
-      } catch (_) {
-        // Keep cached state if offline; _ensureAccessToken will retry when online.
-      }
+      } catch (_) {}
     }
 
     return _auth;
   }
 
   Future<void> _saveAuth() async {
-    final file = await _authFile;
     final payload = {
       'clientId': _auth.clientId,
       'clientSecret': _auth.clientSecret,
@@ -193,17 +195,31 @@ class GoogleDriveSyncService {
       'lastSyncedAt': _auth.lastSyncedAt?.toIso8601String(),
       'isNativeGoogleSignIn': _auth.isNativeGoogleSignIn,
     };
-    await file.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(payload),
-      flush: true,
-    );
+    final encoded = const JsonEncoder.withIndent('  ').convert(payload);
+
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_webAuthKey, encoded);
+      return;
+    }
+
+    final path = await _getAuthFilePath();
+    if (path != null) {
+      await writeLocalTextFile(path, encoded);
+    }
   }
 
-  /// One-tap sign-in for Android (native Google Account Picker) or macOS when
-  /// built with `--dart-define=GDRIVE_CLIENT_ID=...` and `GDRIVE_CLIENT_SECRET=...`.
   Future<GoogleDriveAuthState> signInOneTap() async {
-    if (Platform.isAndroid) {
-      return _signInNativeAndroid();
+    if (kIsWeb) {
+      if (!hasWebClientId) {
+        throw const FormatException(
+          'Web Google Sign-In is not configured (missing GDRIVE_WEB_CLIENT_ID).',
+        );
+      }
+      return _signInViaGoogleSignInPlugin();
+    }
+    if (isAndroidNative) {
+      return _signInViaGoogleSignInPlugin();
     }
     if (hasEmbeddedDesktopCredentials) {
       return signIn(
@@ -216,7 +232,7 @@ class GoogleDriveSyncService {
     );
   }
 
-  Future<GoogleDriveAuthState> _signInNativeAndroid() async {
+  Future<GoogleDriveAuthState> _signInViaGoogleSignInPlugin() async {
     final account = await _googleSignIn.signIn();
     if (account == null) {
       throw Exception('Google sign-in cancelled.');
@@ -245,7 +261,6 @@ class GoogleDriveSyncService {
     return _auth;
   }
 
-  /// Desktop OAuth 2.0 loopback flow (macOS / Linux / Windows).
   Future<GoogleDriveAuthState> signIn({
     required String clientId,
     required String clientSecret,
@@ -259,85 +274,16 @@ class GoogleDriveSyncService {
     _auth = _auth.copyWith(clientId: cleanId, clientSecret: cleanSecret);
     await _saveAuth();
 
-    await _closeActiveServer();
-
-    final server = await HttpServer.bind(
-      InternetAddress.anyIPv4,
-      0,
-      shared: true,
+    final result = await runDesktopLoopbackOAuth(
+      clientId: cleanId,
+      scope: '$_driveScope $_emailScope',
     );
-    _activeServer = server;
-    final redirectUri =
-        Uri(scheme: 'http', host: '127.0.0.1', port: server.port).toString();
-
-    final authUri = Uri.https('accounts.google.com', '/o/oauth2/v2/auth', {
-      'client_id': cleanId,
-      'redirect_uri': redirectUri,
-      'response_type': 'code',
-      'scope': '$_driveScope $_emailScope',
-      'access_type': 'offline',
-      'prompt': 'consent',
-    });
-
-    final launched = await launchUrl(
-      authUri,
-      mode: LaunchMode.externalApplication,
-    );
-    if (!launched) {
-      await _closeActiveServer();
-      throw Exception('Could not open browser for Google Sign-In.');
-    }
-
-    String? authCode;
-    String? authError;
-
-    try {
-      await for (final request in server.timeout(const Duration(minutes: 3))) {
-        final params = request.uri.queryParameters;
-        if (!params.containsKey('code') && !params.containsKey('error')) {
-          request.response.statusCode = HttpStatus.notFound;
-          await request.response.close();
-          continue;
-        }
-
-        authCode = params['code'];
-        authError = params['error'];
-
-        request.response.statusCode = HttpStatus.ok;
-        request.response.headers.contentType = ContentType.html;
-        request.response.write(
-          authCode != null
-              ? '<html><body style="font-family:-apple-system,sans-serif;text-align:center;padding:48px;">'
-                  '<h2>Connected to LinkVault</h2>'
-                  '<p>Google Drive sync is ready. You can close this tab and return to the app.</p>'
-                  '</body></html>'
-              : '<html><body style="font-family:-apple-system,sans-serif;text-align:center;padding:48px;">'
-                  '<h2>Sign-In Cancelled</h2>'
-                  '<p>${authError ?? "Authorization failed."}</p>'
-                  '</body></html>',
-        );
-        await request.response.close();
-        break;
-      }
-    } finally {
-      if (_activeServer == server) {
-        _activeServer = null;
-      }
-      await server.close(force: true);
-    }
-
-    if (authError != null) {
-      throw Exception('Google sign-in denied: $authError');
-    }
-    if (authCode == null || authCode.isEmpty) {
-      throw Exception('No authorization code returned by Google.');
-    }
 
     return _exchangeCodeForTokens(
       clientId: cleanId,
       clientSecret: cleanSecret,
-      authCode: authCode,
-      redirectUri: redirectUri,
+      authCode: result.authCode,
+      redirectUri: result.redirectUri,
     );
   }
 
@@ -395,7 +341,7 @@ class GoogleDriveSyncService {
   }
 
   Future<void> signOut() async {
-    if (Platform.isAndroid) {
+    if (isAndroidNative || kIsWeb) {
       try {
         await _googleSignIn.signOut();
       } catch (_) {}
@@ -413,7 +359,7 @@ class GoogleDriveSyncService {
       throw Exception('Not signed in to Google Drive.');
     }
 
-    if (Platform.isAndroid && _auth.isNativeGoogleSignIn) {
+    if ((isAndroidNative || kIsWeb) && _auth.isNativeGoogleSignIn) {
       var account = _googleSignIn.currentUser;
       account ??= await _googleSignIn.signInSilently();
       if (account == null) {

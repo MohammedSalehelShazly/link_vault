@@ -1,9 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+
+import '../../core/platform/platform_io.dart';
 
 class ThumbnailCacheService {
   ThumbnailCacheService({Dio? dio})
@@ -26,17 +27,21 @@ class ThumbnailCacheService {
 
   final Dio _dio;
   static const int _maxExportBytes = 2 * 1024 * 1024; // 2 MB cap per embedded image
+  static const int _maxWebInlineBase64Chars = 220 * 1024; // keep browser storage lean
 
-  Future<Directory> get _cacheDir async {
-    final supportDir = await getApplicationSupportDirectory();
-    final dir = Directory(p.join(supportDir.path, 'link_vault_thumbs'));
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
-    }
-    return dir;
+  Future<String?> _getCacheDirPath() async {
+    final supportPath = await getAppSupportPath();
+    if (supportPath == null) return null;
+    final dirPath = p.join(supportPath, 'link_vault_thumbs');
+    await ensureDirectoryExists(dirPath);
+    return dirPath;
   }
 
   Future<String?> cacheFromUrl(String imageUrl, String linkId) async {
+    if (kIsWeb) {
+      // On web, images render directly via networkUrl (or Cloudflare Worker /image proxy).
+      return null;
+    }
     try {
       final response = await _dio.get<List<int>>(
         imageUrl,
@@ -46,31 +51,35 @@ class ThumbnailCacheService {
       if (bytes == null || bytes.isEmpty) return null;
 
       final contentType = response.headers.value('content-type') ?? '';
-      // Reject non-image HTML error pages
       if (contentType.toLowerCase().contains('text/html')) return null;
 
       final ext = _resolveExtension(contentType: contentType, urlOrPath: imageUrl);
-      final dir = await _cacheDir;
+      final dirPath = await _getCacheDirPath();
+      if (dirPath == null) return null;
+
       final fileName = '${linkId}_${DateTime.now().millisecondsSinceEpoch}$ext';
-      final file = File(p.join(dir.path, fileName));
-      await file.writeAsBytes(bytes, flush: true);
-      return file.path;
+      final fullPath = p.join(dirPath, fileName);
+      await writeLocalBytes(fullPath, bytes);
+      return fullPath;
     } catch (_) {
       return null;
     }
   }
 
   Future<String?> cacheFromLocalFile(String sourcePath, String linkId) async {
+    if (sourcePath.startsWith('data:image/')) {
+      return sourcePath;
+    }
+    if (kIsWeb) return null;
     try {
-      final source = File(sourcePath);
-      if (!await source.exists()) return null;
+      final dirPath = await _getCacheDirPath();
+      if (dirPath == null) return null;
 
-      final dir = await _cacheDir;
       final ext = _resolveExtension(urlOrPath: sourcePath);
       final fileName = '${linkId}_${DateTime.now().millisecondsSinceEpoch}$ext';
-      final target = File(p.join(dir.path, fileName));
-      await source.copy(target.path);
-      return target.path;
+      final targetPath = p.join(dirPath, fileName);
+      final copied = await copyLocalFile(sourcePath, targetPath);
+      return copied ? targetPath : null;
     } catch (_) {
       return null;
     }
@@ -81,32 +90,58 @@ class ThumbnailCacheService {
     String linkId, {
     String? ext,
   }) async {
+    if (kIsWeb) {
+      if (base64Data.isEmpty || base64Data.length > _maxWebInlineBase64Chars) {
+        return null;
+      }
+      final mime = _mimeFromExt(ext);
+      return 'data:$mime;base64,$base64Data';
+    }
     try {
       final bytes = base64Decode(base64Data);
       if (bytes.isEmpty) return null;
 
-      final dir = await _cacheDir;
+      final dirPath = await _getCacheDirPath();
+      if (dirPath == null) return null;
+
       final safeExt = (ext != null && ext.startsWith('.') && ext.length <= 6)
           ? ext
           : '.jpg';
-      final fileName = '${linkId}_${DateTime.now().millisecondsSinceEpoch}$safeExt';
-      final target = File(p.join(dir.path, fileName));
-      await target.writeAsBytes(bytes, flush: true);
-      return target.path;
+      final fileName =
+          '${linkId}_${DateTime.now().millisecondsSinceEpoch}$safeExt';
+      final targetPath = p.join(dirPath, fileName);
+      await writeLocalBytes(targetPath, bytes);
+      return targetPath;
     } catch (_) {
       return null;
     }
   }
 
-  Future<({String base64Data, String ext})?> readAsBase64(String? localPath) async {
+  Future<({String base64Data, String ext})?> readAsBase64(
+    String? localPath,
+  ) async {
     if (localPath == null || localPath.isEmpty) return null;
+
+    if (localPath.startsWith('data:image/')) {
+      final commaIndex = localPath.indexOf(',');
+      if (commaIndex == -1) return null;
+      final header = localPath.substring(0, commaIndex);
+      final data = localPath.substring(commaIndex + 1);
+      if (data.isEmpty) return null;
+      final ext = _extFromDataHeader(header);
+      return (base64Data: data, ext: ext);
+    }
+
+    if (kIsWeb) return null;
+
     try {
-      final file = File(localPath);
-      if (!await file.exists()) return null;
-      final length = await file.length();
+      if (!await localFileExists(localPath)) return null;
+      final length = await localFileLength(localPath);
       if (length == 0 || length > _maxExportBytes) return null;
-      final bytes = await file.readAsBytes();
-      final ext = p.extension(localPath).isEmpty ? '.jpg' : p.extension(localPath);
+      final bytes = await readLocalBytes(localPath);
+      if (bytes == null || bytes.isEmpty) return null;
+      final ext =
+          p.extension(localPath).isEmpty ? '.jpg' : p.extension(localPath);
       return (base64Data: base64Encode(bytes), ext: ext);
     } catch (_) {
       return null;
@@ -114,21 +149,36 @@ class ThumbnailCacheService {
   }
 
   Future<void> deleteCachedFile(String? localPath) async {
-    if (localPath == null || localPath.isEmpty) return;
+    if (kIsWeb || localPath == null || localPath.isEmpty) return;
+    if (localPath.startsWith('data:image/')) return;
     try {
-      final dir = await _cacheDir;
-      final normalizedDir = p.normalize(dir.path);
+      final dirPath = await _getCacheDirPath();
+      if (dirPath == null) return;
+      final normalizedDir = p.normalize(dirPath);
       final normalizedFile = p.normalize(localPath);
       if (!p.isWithin(normalizedDir, normalizedFile)) {
         return;
       }
-      final file = File(normalizedFile);
-      if (await file.exists()) {
-        await file.delete();
-      }
+      await deleteLocalFile(normalizedFile);
     } catch (_) {
       // Ignore cleanup errors
     }
+  }
+
+  String _mimeFromExt(String? ext) {
+    final lower = (ext ?? '').toLowerCase();
+    if (lower == '.png') return 'image/png';
+    if (lower == '.webp') return 'image/webp';
+    if (lower == '.gif') return 'image/gif';
+    return 'image/jpeg';
+  }
+
+  String _extFromDataHeader(String header) {
+    final lower = header.toLowerCase();
+    if (lower.contains('png')) return '.png';
+    if (lower.contains('webp')) return '.webp';
+    if (lower.contains('gif')) return '.gif';
+    return '.jpg';
   }
 
   String _resolveExtension({String contentType = '', String urlOrPath = ''}) {
