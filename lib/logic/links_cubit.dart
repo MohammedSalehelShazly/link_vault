@@ -1,9 +1,11 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:equatable/equatable.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -595,22 +597,52 @@ class LinksCubit extends Cubit<LinksState> {
 
   // ===================== LOCAL JSON FILE SYNC =====================
 
+  bool get _isMobileNative =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
   Future<void> createAndLinkJsonFile() async {
     try {
+      Uint8List? mobileBytes;
+      if (_isMobileNative) {
+        final jsonStr = await _syncService.buildSyncJsonString(
+          links: state.allLinks,
+          deletedIds: _syncConfig.deletedIds,
+        );
+        mobileBytes = Uint8List.fromList(utf8.encode(jsonStr));
+      }
+
       final outputPath = await FilePicker.platform.saveFile(
         dialogTitle: 'Create Auto-Saved JSON File',
         fileName: 'link_vault_sync.json',
         type: FileType.custom,
         allowedExtensions: const ['json'],
+        bytes: mobileBytes,
       );
       if (outputPath == null) return;
 
+      // On Android/iOS, FilePicker.saveFile(bytes: ...) already writes the file
+      // via SAF and may return a content:// URI that dart:io File cannot write
+      // to repeatedly. Only relink persistent auto-save when a real file path
+      // is returned.
+      if (_isMobileNative && outputPath.startsWith('content://')) {
+        _emitFeedback(
+          state.isArabic
+              ? 'تم حفظ نسخة JSON في الموقع المختار بنجاح.'
+              : 'Saved JSON snapshot to the selected location.',
+        );
+        return;
+      }
+
       emit(state.copyWith(isSyncing: true));
-      await _syncService.writeSyncFile(
-        filePath: outputPath,
-        links: state.allLinks,
-        deletedIds: _syncConfig.deletedIds,
-      );
+      if (!_isMobileNative) {
+        await _syncService.writeSyncFile(
+          filePath: outputPath,
+          links: state.allLinks,
+          deletedIds: _syncConfig.deletedIds,
+        );
+      }
       final now = DateTime.now();
       _syncConfig = _syncConfig.copyWith(
         syncFilePath: outputPath,
@@ -898,17 +930,22 @@ class LinksCubit extends Cubit<LinksState> {
         return;
       }
 
+      final jsonStr = await _backupService.exportToJson(state.allLinks);
       final outputPath = await FilePicker.platform.saveFile(
         dialogTitle: 'Export LinkVault Backup',
         fileName: fileName,
         type: FileType.custom,
         allowedExtensions: const ['json'],
+        bytes: _isMobileNative
+            ? Uint8List.fromList(utf8.encode(jsonStr))
+            : null,
       );
       if (outputPath == null) return;
 
       emit(state.copyWith(isBusy: true));
-      final jsonStr = await _backupService.exportToJson(state.allLinks);
-      await writeLocalTextFile(outputPath, jsonStr);
+      if (!_isMobileNative) {
+        await writeLocalTextFile(outputPath, jsonStr);
+      }
       emit(state.copyWith(isBusy: false));
       _emitFeedback('Exported ${state.allLinks.length} links to JSON.');
     } catch (e) {

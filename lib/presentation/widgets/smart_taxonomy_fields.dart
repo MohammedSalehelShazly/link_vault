@@ -70,6 +70,7 @@ class _SmartCategoryFieldState extends State<SmartCategoryField> {
                 return TextFormField(
                   controller: textController,
                   focusNode: focusNode,
+                  scrollPadding: const EdgeInsets.only(bottom: 120),
                   onChanged: (v) {
                     widget.onChanged?.call(v);
                     setState(() {});
@@ -222,6 +223,17 @@ class _SmartTagsFieldState extends State<SmartTagsField> {
   void _handleFocusChange() {
     if (mounted && _isFocused != _focusNode.hasFocus) {
       setState(() => _isFocused = _focusNode.hasFocus);
+      if (_focusNode.hasFocus) {
+        Future<void>.delayed(const Duration(milliseconds: 220), () {
+          if (!mounted || !_focusNode.hasFocus) return;
+          Scrollable.ensureVisible(
+            context,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: 0.7,
+          );
+        });
+      }
     }
   }
 
@@ -392,6 +404,8 @@ class _SmartTagsFieldState extends State<SmartTagsField> {
                                   child: TextField(
                                     controller: textController,
                                     focusNode: focusNode,
+                                    scrollPadding:
+                                        const EdgeInsets.only(bottom: 120),
                                     onChanged: _onChanged,
                                     onSubmitted: (_) => _commitCurrentInput(),
                                     textInputAction: TextInputAction.done,

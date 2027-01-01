@@ -316,6 +316,11 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
       ],
     );
 
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final maxDialogHeight =
+        (screenSize.height - bottomInset - (isMobile ? 32 : 48))
+            .clamp(280.0, screenSize.height * 0.92);
+
     return Dialog(
       insetPadding: EdgeInsets.symmetric(
         horizontal: isMobile ? 12 : 24,
@@ -325,7 +330,7 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
       child: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: 640,
-          maxHeight: screenSize.height * 0.92,
+          maxHeight: maxDialogHeight,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -363,7 +368,14 @@ class _AddEditLinkDialogState extends State<AddEditLinkDialog> {
             // Body
             Flexible(
               child: SingleChildScrollView(
-                padding: EdgeInsets.all(horizontalPad),
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.fromLTRB(
+                  horizontalPad,
+                  horizontalPad,
+                  horizontalPad,
+                  horizontalPad + 24,
+                ),
                 child: Form(
                   key: _formKey,
                   child: Column(

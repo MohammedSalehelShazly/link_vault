@@ -85,6 +85,7 @@ class _TextPromptDialogState extends State<_TextPromptDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
       title: Text(widget.title),
       content: ConstrainedBox(
@@ -92,6 +93,7 @@ class _TextPromptDialogState extends State<_TextPromptDialog> {
         child: TextField(
           controller: _controller,
           autofocus: true,
+          scrollPadding: const EdgeInsets.only(bottom: 100),
           keyboardType: widget.keyboardType,
           textDirection: widget.textDirection,
           decoration: InputDecoration(

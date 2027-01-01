@@ -54,26 +54,43 @@ Future<void> showLinkDetailSheet(
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      builder: (_) => FractionallySizedBox(
-        heightFactor: 0.90,
-        child: buildContent(),
-      ),
+      builder: (sheetCtx) {
+        final bottomInset = MediaQuery.viewInsetsOf(sheetCtx).bottom;
+        final maxHeight = (MediaQuery.sizeOf(sheetCtx).height - bottomInset)
+            .clamp(280.0, MediaQuery.sizeOf(sheetCtx).height * 0.92);
+        return AnimatedPadding(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOut,
+          padding: EdgeInsets.only(bottom: bottomInset),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: buildContent(),
+          ),
+        );
+      },
     );
   } else {
     await showDialog<void>(
       context: context,
-      builder: (_) => Dialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        clipBehavior: Clip.antiAlias,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 660,
-            maxHeight: MediaQuery.sizeOf(context).height * 0.90,
+      builder: (dialogCtx) {
+        final bottomInset = MediaQuery.viewInsetsOf(dialogCtx).bottom;
+        final availableHeight =
+            (MediaQuery.sizeOf(dialogCtx).height - bottomInset) * 0.90;
+        return Dialog(
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          clipBehavior: Clip.antiAlias,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 660,
+              maxHeight: availableHeight.clamp(280.0, 900.0),
+            ),
+            child: buildContent(),
           ),
-          child: buildContent(),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -621,7 +638,8 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
 
     return SingleChildScrollView(
       key: const ValueKey('edit_mode'),
-      padding: EdgeInsets.all(pad),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: EdgeInsets.fromLTRB(pad, pad, pad, pad + 24),
       child: Form(
         key: _formKey,
         child: Column(
