@@ -1,4 +1,4 @@
-name: Release All Platforms
+name: Release Windows & Linux
 
 on:
   workflow_dispatch:
@@ -122,89 +122,6 @@ jobs:
           name: artifact-windows
           path: out/*.zip
 
-  build-macos:
-    needs: prepare
-    runs-on: macos-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.32.7'
-          channel: 'stable'
-          cache: true
-
-      - name: Install dependencies & Pods
-        run: |
-          flutter pub get
-          (cd macos && pod install)
-
-      - name: Build macOS Release
-        env:
-          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
-          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
-        run: |
-          DEFINES=()
-          if [ -n "${GDRIVE_CLIENT_ID:-}" ] && [ -n "${GDRIVE_CLIENT_SECRET:-}" ]; then
-            DEFINES+=("--dart-define=GDRIVE_CLIENT_ID=${GDRIVE_CLIENT_ID}")
-            DEFINES+=("--dart-define=GDRIVE_CLIENT_SECRET=${GDRIVE_CLIENT_SECRET}")
-          fi
-          flutter build macos --release "${DEFINES[@]}"
-
-      - name: Package macOS Release ZIP
-        env:
-          FILE_SUFFIX: ${{ needs.prepare.outputs.file_suffix }}
-        run: |
-          mkdir -p dist out
-          cp -R "build/macos/Build/Products/Release/link_vault.app" "dist/Link vault.app"
-          ditto -c -k --sequesterRsrc --keepParent "dist/Link vault.app" "out/Link-vault-macos ${FILE_SUFFIX}.zip"
-
-      - name: Upload macOS Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: artifact-macos
-          path: out/*.zip
-
-  build-android:
-    needs: prepare
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.32.7'
-          channel: 'stable'
-          cache: true
-
-      - name: Install dependencies & build Android APK
-        run: |
-          flutter pub get
-          flutter build apk --release
-
-      - name: Package Android Release APK
-        env:
-          FILE_SUFFIX: ${{ needs.prepare.outputs.file_suffix }}
-        run: |
-          mkdir -p out
-          cp "build/app/outputs/flutter-apk/app-release.apk" "out/Link-vault-android ${FILE_SUFFIX}.apk"
-
-      - name: Upload Android Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: artifact-android
-          path: out/*.apk
-
   build-linux:
     needs: prepare
     runs-on: ubuntu-latest
@@ -268,10 +185,10 @@ jobs:
           path: out/*.tar.gz
 
   publish-release:
-    needs: [prepare, build-windows, build-macos, build-android, build-linux]
+    needs: [prepare, build-windows, build-linux]
     runs-on: ubuntu-latest
     steps:
-      - name: Download all platform artifacts
+      - name: Download platform artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
