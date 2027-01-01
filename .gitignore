@@ -52,3 +52,5 @@ key.properties
 .env.gdrive
 link_vault_gdrive_auth.json
 link_vault_sync_config.json
+
+secrets.json
