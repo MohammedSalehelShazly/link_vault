@@ -286,14 +286,21 @@ class GoogleDriveSyncService {
       throw Exception('Google sign-in cancelled.');
     }
 
+    // `_googleSignIn` already requests `_driveScope` & `_emailScope` in the
+    // first signIn() popup. Calling `requestScopes()` unconditionally after an
+    // `await` on Web opens a second popup outside the user gesture, which
+    // browsers block with "Pop-ups blocked". Only request scopes if missing.
     var token = await _extractTokenFromAccount(account);
-    final granted = await _googleSignIn.requestScopes(<String>[_driveScope]);
-    if (!granted) {
-      throw Exception('Google Drive permission was not granted.');
+    if (!kIsWeb || token == null || token.isEmpty) {
+      final granted = await _googleSignIn.requestScopes(<String>[_driveScope]);
+      if (!granted) {
+        throw Exception('Google Drive permission was not granted.');
+      }
+      final refreshedAccount = _googleSignIn.currentUser ?? account;
+      token = await _extractTokenFromAccount(refreshedAccount) ?? token;
     }
 
     final refreshedAccount = _googleSignIn.currentUser ?? account;
-    token = await _extractTokenFromAccount(refreshedAccount) ?? token;
 
     if (token == null || token.isEmpty) {
       throw Exception('Failed to obtain Google access token.');
@@ -469,7 +476,12 @@ class GoogleDriveSyncService {
       }
 
       var token = await _extractTokenFromAccount(account);
-      if (token == null || token.isEmpty || (forceRefresh && token == _auth.accessToken)) {
+      // Never trigger a browser popup via `requestScopes()` during background
+      // token refresh on Web (browsers block popups outside a direct click).
+      if (!kIsWeb &&
+          (token == null ||
+              token.isEmpty ||
+              (forceRefresh && token == _auth.accessToken))) {
         final granted = await _googleSignIn.requestScopes(<String>[_driveScope]);
         if (granted) {
           final current = _googleSignIn.currentUser ?? account;
