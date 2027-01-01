@@ -1,20 +1,21 @@
-# LinkVault — Technical Handoff & AI Context Reference
+# Link vault — Technical Handoff & AI Context Reference
 
-> **Purpose:** This document is a complete engineering reference for future AI assistants and contributors working on **LinkVault**. Read this before making architectural, sync, or platform-build changes.
+> **Purpose:** Complete engineering reference for AI assistants and contributors working on **Link vault** (`link_vault`, v1.1.0+2). Read this before making architectural, sync, web, security, or platform-build changes.
 
 ---
 
 ## 1. Project Overview
 
-**LinkVault** is an offline-first, cross-platform personal link manager built with **Flutter** targeting **macOS Desktop** and **Android Mobile** (with Windows icon assets prepared).
+**Link vault** is an offline-first, cross-platform personal link manager built with **Flutter** targeting **Flutter Web**, **macOS Desktop**, **Windows Desktop**, **Linux Desktop**, and **Android Mobile**.
 
 Core capabilities:
-1. Save web URLs with automatic Open Graph & social media preview extraction (title, description, thumbnail).
-2. Cache thumbnails locally on disk and store link metadata in a local SQLite database (`sqflite`).
-3. Edit any field (title, description, category, tags, custom thumbnail via URL or local file) before and after saving.
-4. Search, filter by category/tag, sort (newest, oldest, title A–Z), and switch between Masonry Grid and List layouts.
-5. Sync directly online via **Google Drive API v3** (`LinkVault/link_vault_sync.json`) using user-supplied OAuth 2.0 Desktop credentials (no backend server).
-6. Export/import portable JSON backups with embedded Base64 thumbnails.
+1. Save web URLs with automatic Open Graph & social media preview extraction (title, description, thumbnail), backed by a hardened **Cloudflare Worker** on Web and a multi-UA scraper on native platforms.
+2. Offline-first persistence (`sqflite` / `sqflite_common_ffi` on native; `SharedPreferences` on Web) with disk thumbnail caching and an automatic visible local JSON sync file on native devices.
+3. Full **Arabic (RTL) & English (LTR)** localization with persistent locale, Light/Dark theme, and sort-order preferences, using `IBM Plex Sans Arabic` (`google_fonts`).
+4. Responsive **Link Detail Sheet** with animated in-place editing, **Smart Taxonomy Fields** (scrollable category chips + autocomplete, inline tag chips), and full category/tag rename & delete management.
+5. **Custom drag-and-drop reordering** (`sortOrder` persisted in SQLite v2 and synced via JSON).
+6. Direct two-way **Google Drive API v3** sync (`LinkVault/link_vault_sync.json`) using one-tap `google_sign_in` on Android & Web and OAuth 2.0 loopback on Desktop.
+7. Portable JSON backup/restore (with Base64 thumbnails) and security hardening across URL handling, caching, imports, Web tokens, and the Cloudflare Worker.
 
 ---
 
@@ -23,150 +24,133 @@ Core capabilities:
 ```text
 link_vault_flutter/
 ├── lib/
-│   ├── main.dart                                  # Dependency wiring, BlocProvider, MaterialApp + theme toggle
+│   ├── main.dart                                  # DI wiring, BlocProvider, MaterialApp (locale & theme)
 │   ├── core/
+│   │   ├── l10n/
+│   │   │   └── app_strings.dart                   # Bilingual Arabic/English strings & category display helper
+│   │   ├── platform/
+│   │   │   ├── platform_io.dart                   # Conditional export (web vs native)
+│   │   │   ├── platform_io_native.dart            # Native FS, SQLite FFI init, desktop loopback OAuth
+│   │   │   └── platform_io_web.dart               # Web Blob JSON download via package:web
+│   │   ├── security/
+│   │   │   └── url_security.dart                  # SecurityUtils: http/https scheme validation & file token sanitization
 │   │   └── theme/
-│   │       └── app_theme.dart                     # Material 3 Light & Dark themes
+│   │       └── app_theme.dart                     # Material 3 Light/Dark themes + IBM Plex Sans Arabic typography
 │   ├── data/
 │   │   ├── models/
-│   │   │   └── link_item.dart                     # Immutable Equatable model + SQLite & JSON serializers
+│   │   │   └── link_item.dart                     # Immutable Equatable model (incl. sortOrder) + SQLite/JSON serializers
 │   │   ├── datasources/
-│   │   │   └── link_local_db.dart                 # SQLite DB (link_vault.db, table: links)
+│   │   │   └── link_local_db.dart                 # SQLite DB v2 on native / SharedPreferences fallback on Web
 │   │   └── services/
-│   │       ├── link_preview_service.dart          # Multi-UA OG/HTML scraper + Instagram embed fallback
-│   │       ├── thumbnail_cache_service.dart       # Disk image downloader, MIME validator, cleanup
-│   │       ├── backup_service.dart                # Manual JSON export/import with Base64 thumbnails
+│   │       ├── link_preview_service.dart          # Multi-UA OG scraper (native) + Cloudflare Worker / Microlink (Web)
+│   │       ├── thumbnail_cache_service.dart       # Path-traversal-safe disk cache, MIME allowlist, 10 MB cap
+│   │       ├── backup_service.dart                # JSON export/import with Base64 thumbnails & URL validation
 │   │       ├── json_sync_service.dart             # Two-way merge engine (updatedAt + deletedIds tombstones)
-│   │       └── google_drive_sync_service.dart     # OAuth 2.0 loopback + Redirect URL fallback + Drive v3 API
+│   │       └── google_drive_sync_service.dart     # One-tap Android/Web + Desktop OAuth, 401 retry, Drive v3 API
 │   ├── logic/
-│   │   └── links_cubit.dart                       # LinksCubit, LinksState, LinkDraft, LinkSortOrder
+│   │   └── links_cubit.dart                       # LinksCubit, LinksState, LinkDraft, LinkSortOrder, 15 MB import cap
 │   └── presentation/
 │       ├── screens/
-│       │   └── home_screen.dart                   # Responsive shell (Drawer/Sidebar, Masonry grid, search/sort)
+│       │   └── home_screen.dart                   # Responsive shell, Masonry/List views, Drag-and-Drop Reorder Mode
 │       └── widgets/
-│           ├── sidebar.dart                       # Brand header, categories/tags, Drive sync card & dialog
+│           ├── sidebar.dart                       # Brand header, locale/theme toggles, Drive sync, categories/tags CRUD
 │           ├── link_card.dart                     # Adaptive Masonry card + compact mobile/desktop list card
-│           ├── thumbnail_view.dart                # Local-file-first image widget with adaptive aspect ratio
-│           └── add_edit_link_dialog.dart          # Preview fetcher, tag chips, local/URL thumbnail picker
-├── assets/
-│   └── icon/
-│       ├── app_icon.png                           # Transparent squircle icon (macOS / foreground / in-app)
-│       ├── app_icon_mobile.png                    # Full-bleed opaque icon (Android launcher)
-│       └── app_icon.ico                           # Windows icon asset
-├── macos/                                         # macOS Runner (deployment target 12.0, arm64 release config)
-├── android/                                       # Android Runner (INTERNET, cleartext loopback, URL queries)
-├── build_releases.sh                              # One-command macOS .app + Android .apk release builder
-├── setup_macos.sh                                 # Initial macOS scaffolding helper
+│           ├── link_detail_sheet.dart             # View/Edit animated detail sheet (bottom sheet / centered dialog)
+│           ├── smart_taxonomy_fields.dart         # Scrollable category row + autocomplete & inline tag chips
+│           ├── text_prompt_dialog.dart            # Self-contained stateful prompt dialog (prevents disposed controller errors)
+│           ├── thumbnail_view.dart                # Local-file / data-URI / Worker-proxied Web image widget
+│           └── add_edit_link_dialog.dart          # Add/Edit dialog with preview fetch, smart taxonomy & thumbnail picker
+├── web/
+│   ├── index.html                                 # Pure HTML/CSS "UI Blocks Assembly" pre-loader + pre-paint theme sync + meta tags
+│   ├── manifest.json                              # PWA manifest
+│   └── favicon.png / icons/                       # Web & PWA icons
+├── cloudflare_worker/
+│   ├── worker.js                                  # Hardened /preview & /image proxy (SSRF-safe, MIME/size caps, CORS, rate limits)
+│   └── wrangler.toml                              # Worker config (ALLOWED_ORIGINS + PREVIEW_RATE_LIMITER & IMAGE_RATE_LIMITER)
+├── .github/workflows/
+│   ├── deploy-web.yml                             # Automated GitHub Pages Flutter Web deployment
+│   ├── build-windows.yml                          # Windows desktop release workflow
+│   └── build-linux.yml                            # Linux desktop release workflow
+├── assets/icon/                                   # app_icon.png, app_icon_mobile.png, app_icon.ico
+├── macos/ / windows/ / android/                   # Platform runners
+├── build_releases.sh                              # Local macOS .app + Android .apk release builder
 ├── README.md                                      # Public repository README
 └── AI_CONTEXT.md                                  # This technical reference
 ```
 
 ---
 
-## 3. State Management & Data Architecture
+## 3. State Management, Persistence & Database Schema
 
 ### State (`lib/logic/links_cubit.dart`)
 - Uses `flutter_bloc` (`LinksCubit` + `LinksState` extending `Equatable`).
-- `LinksState` tracks:
-  - `allLinks`, `isLoading`, `isBusy`, `isSyncing`
-  - Google Drive status: `isGoogleDriveConnected`, `googleDriveEmail`, `googleDriveLastSyncedAt`, `savedClientId`, `savedClientSecret`
-  - Local JSON sync status (optional legacy/companion target): `syncFilePath`, `lastSyncedAt`
-  - UI filters & view: `searchQuery`, `selectedCategory`, `selectedTag`, `sortOrder`, `isGridView`, `isDarkMode`
-  - One-shot snackbar notifications: `feedbackMessage`, `feedbackIsError`, `feedbackNonce`
-- On startup (`loadLinks()`):
-  1. Loads all rows from SQLite.
-  2. Loads `SyncConfig` (`link_vault_sync_config.json`) and `GoogleDriveAuthState` (`link_vault_gdrive_auth.json`).
-  3. Automatically runs `syncWithGoogleDrive(silentIfNoChanges: true)` if connected.
-- Every CRUD mutation (`addLink`, `updateLink`, `deleteLink`, `importBackup`) updates SQLite first, emits updated state, then pushes to connected sync targets via `_pushToAllSyncTargets(links)`.
+- Persisted `SharedPreferences` keys:
+  - `link_vault_dark_mode_v1` (bool — also read synchronously by `web/index.html` as `flutter.link_vault_dark_mode_v1` before first paint)
+  - `link_vault_locale_v1` (`'ar'` or `'en'`)
+  - `link_vault_sort_order_v1` (`newest`, `oldest`, `titleAsc`, `custom`)
+- Startup sequence (`loadLinks()`):
+  1. Immediately loads saved preferences, local links, and local sync config so the UI renders local data with zero network delay (even when signed out on Web).
+  2. On native platforms, ensures a default visible auto-save JSON file path (`getDefaultLocalSyncFilePath()`) if none is configured.
+  3. Restores Google Drive auth non-blockingly (`_driveSyncService.loadAuth()`) and runs silent background sync only when connected.
+- Every CRUD, taxonomy rename/delete, or custom-order save updates local storage first, emits state, and pushes to connected sync targets via `_pushToAllSyncTargets(links)`.
 
-### Local SQLite Schema (`lib/data/datasources/link_local_db.dart`)
-- Database file: `<ApplicationSupportDirectory>/link_vault.db` (version `1`).
-- Table: `links`
-  - `id TEXT PRIMARY KEY` (UUID v4)
-  - `url TEXT NOT NULL`
-  - `title TEXT NOT NULL`
-  - `description TEXT NOT NULL`
-  - `category TEXT NOT NULL`
-  - `tags TEXT NOT NULL` (JSON-encoded `List<String>`)
-  - `thumbnail_url TEXT`
-  - `thumbnail_local_path TEXT`
-  - `created_at INTEGER NOT NULL` (epoch ms)
-  - `updated_at INTEGER NOT NULL` (epoch ms)
-- Indexes: `idx_links_category(category)`, `idx_links_created(created_at DESC)`.
+### Local Storage (`lib/data/datasources/link_local_db.dart`)
+- **Native (macOS/Windows/Linux/Android):** SQLite database `<ApplicationSupportDirectory>/link_vault.db` (version `2`; uses `sqflite_common_ffi` on desktop).
+  - Table `links`: `id` (TEXT PK), `url`, `title`, `description`, `category`, `tags` (JSON array), `thumbnail_url`, `thumbnail_local_path`, `sort_order` (INTEGER nullable, added in v2), `created_at` (epoch ms), `updated_at` (epoch ms).
+  - All queries use parameterized `whereArgs` (no raw string interpolation).
+- **Web:** Stores serialized JSON items in `SharedPreferences` and supports Base64 `data:image/...` custom thumbnails.
 
 ---
 
-## 4. Key Subsystems & Design Decisions
+## 4. Key Subsystems & Architectural Decisions
 
-### A. Link Preview Engine (`link_preview_service.dart`)
-- Social platforms (Instagram, Facebook, X/Twitter) often block standard browser user-agents or return generic login/logo pages.
-- **Strategy implemented:**
-  - Rotates crawler User-Agents (`WhatsApp/2.23.20.0`, `facebookexternalhit/1.1`, `Twitterbot/1.0`, desktop Chrome).
-  - Parses Open Graph (`og:title`, `og:description`, `og:image`), Twitter Card (`twitter:*`), and standard HTML `<title>` / `<meta name="description">` tags.
-  - Filters out generic placeholder/logo URLs (e.g., Instagram/Facebook static brand icons).
-  - Includes an **Instagram `/embed/captioned/` fallback** for Reels/Posts when the main page omits caption or media tags.
-- `ThumbnailCacheService` validates HTTP `Content-Type` (`image/*`) before writing bytes to disk so HTML error pages are never cached as corrupt thumbnails.
+### A. Link Previews & Hardened Cloudflare Worker (`link_preview_service.dart`, `cloudflare_worker/`)
+- **Native:** Rotates crawler User-Agents (`WhatsApp`, `facebookexternalhit`, `Twitterbot`, desktop Chrome) + Instagram `/embed/captioned/` fallback + generic-logo filtering.
+- **Web:** Calls `PREVIEW_WORKER_URL` (`/preview?url=...` and `/image?url=...`) injected via `--dart-define`. Falls back to Microlink if `PREVIEW_WORKER_URL` is unset (e.g., local `flutter run -d chrome`).
+- **Cloudflare Worker Hardening (`cloudflare_worker/worker.js` & `wrangler.toml`):**
+  - `safeFetch()` uses `redirect: 'manual'` (max 5 hops) and re-validates every hop with `isSafeExternalUrl()` + `isPrivateHost()` (blocks IPv4 loopback/private/link-local/CGNAT `100.64.0.0/10`, IPv6 `::1`/`fc`/`fd`/`fe80`/`::ffff:`, `metadata.google.internal`, `.local`, `.internal`).
+  - Strict raster MIME allowlist (`ALLOWED_IMAGE_MIME_TYPES` blocks `image/svg+xml`, HTML, JS), response size caps (`MAX_HTML_BYTES = 2 MB`, `MAX_IMAGE_BYTES = 5 MB`), `GET`-only enforcement, and security headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Content-Security-Policy: default-src 'none'; sandbox` on `/image`).
+  - `ALLOWED_ORIGINS` restricts cross-origin access (normalizes trailing slashes, checks both `Origin` and `Referer` for `<img>` requests).
+  - Separate Cloudflare Workers Rate Limiting bindings: `PREVIEW_RATE_LIMITER` (`namespace_id = "1001"`, 60 req/60s) and `IMAGE_RATE_LIMITER` (`namespace_id = "1002"`, 300 req/60s) so loading 60+ card thumbnails never hits `429`.
 
-### B. Google Drive Sync & Two-Way Merge (`google_drive_sync_service.dart` + `json_sync_service.dart`)
-- **Cloud Storage Layout:** Creates a folder named `LinkVault` in Google Drive and stores a single file `link_vault_sync.json` inside it (multipart create on first upload, `uploadType=media` PATCH on updates).
-- **Scopes:** `drive.file` + `userinfo.email` (constructed via `Uri.https`).
-- **Two-Way Merge Rules (`JsonSyncService`):**
-  - Compares local links, remote links, and deletion tombstones (`deletedIds: Map<String, DateTime>`).
-  - Newer `updatedAt` wins per link `id`.
-  - If a link ID exists in `deletedIds` with a timestamp newer than the item's `updatedAt`, it is deleted locally (along with its cached thumbnail file).
-  - Thumbnails are embedded as Base64 in the sync JSON and restored into local disk cache on the receiving device.
-- **OAuth 2.0 Flow & Android MIUI/HyperOS Workaround:**
-  - Uses a single Google Cloud **Desktop App** OAuth Client ID + Secret across both macOS and Android.
-  - Binds a local `HttpServer` on `InternetAddress.anyIPv4` (random port, `shared: true`), opens `accounts.google.com` via `LaunchMode.externalApplication` on macOS and `LaunchMode.inAppBrowserView` (Chrome Custom Tabs) on Android, and ignores non-OAuth requests like `/favicon.ico`.
-  - **Known Android Issue:** On Xiaomi (MIUI/HyperOS) and some strict Android ROMs, Chrome Custom Tabs runs in Chrome's process and blocks loopback connections to `127.0.0.1:<port>`, causing `ERR_CONNECTION_REFUSED` even after Google approves and redirects with a valid `code`.
-  - **Implemented Solution:**
-    - Credentials (`clientId`, `clientSecret`) are persisted immediately before launching the browser.
-    - `completeSignInFromRedirectUrl(...)` parses the copied browser redirect URL, extracts both the exact `redirect_uri` (scheme + host + port) and `code`, closes any pending `_activeServer`, and exchanges the code directly at `oauth2.googleapis.com/token`.
-    - Exposed in `sidebar.dart` (`_showConnectGoogleDriveDialog`) with a 1-tap clipboard paste button and **Complete with URL** action.
-    - Once completed, the `refresh_token` is saved in `link_vault_gdrive_auth.json` and `_ensureAccessToken()` refreshes access tokens automatically forever.
+### B. Google Drive Sync & Web OAuth Gotchas (`google_drive_sync_service.dart` + `json_sync_service.dart`)
+- **Cloud Layout:** `LinkVault/link_vault_sync.json` via Drive API v3 (`drive.file` + `userinfo.email` scopes).
+- **Two-Way Merge (`JsonSyncService`):** Per-ID `updatedAt` wins; `deletedIds` tombstones propagate deletions across devices; Base64 thumbnails restore locally.
+- **Web Sign-In & Session Lifecycle:**
+  - Uses `google_sign_in` (`^6.2.2`) with `--dart-define=GDRIVE_WEB_CLIENT_ID=...`.
+  - **Google Cloud requirement:** Both **Google Drive API** and **Google People API** (`people.googleapis.com`) must be enabled in the Google Cloud project (`google_sign_in_web` calls People API during `signIn()`).
+  - **Single-popup rule on Web:** `_googleSignIn` already includes `_driveScope` in its initial `scopes`. Do **not** call `requestScopes()` unconditionally after `await _googleSignIn.signIn()` or during background refresh on Web, otherwise browsers block the second popup ("Pop-ups blocked").
+  - **In-memory Web tokens:** `_saveAuth()` intentionally writes `null` for `accessToken`/`refreshToken`/`tokenExpiry` on Web so OAuth tokens are never stored in `localStorage`. On page load, `loadAuth()` tries `signInSilently().timeout(4s)` and clears the session cleanly if unavailable.
+  - **401 Recovery:** `_runWithAuthRetry()` wraps `downloadSyncJson()` and `uploadSyncJson()`, retries once with `forceRefresh: true` on `401`, and otherwise clears the expired session and throws `GoogleDriveSessionExpiredException` (handled in `LinksCubit` with a localized prompt to sign in again).
 
-### C. Responsive UI Breakpoints (`home_screen.dart`, `sidebar.dart`, `link_card.dart`, `add_edit_link_dialog.dart`)
-- **Phone (`width < 600px`):**
-  - Sidebar moves into a `Drawer` (`Sidebar(isDrawer: true)`).
-  - Two-row compact header + `FloatingActionButton` for adding links.
-  - 1-column Masonry grid or compact horizontal list card.
-  - Stacked form fields in `AddEditLinkDialog`.
-- **Tablet (`600px <= width < 840px`):**
-  - Drawer navigation + 2-column Masonry grid.
-- **Desktop (`width >= 840px`):**
-  - Persistent 260px left `Sidebar` + dynamic 2–5 column Masonry grid.
+### C. Flutter Web Pre-Loader (`web/index.html`)
+- Zero-dependency pure HTML/CSS **"UI Blocks Assembly"** animation mirroring `HomeScreen` (sidebar, toolbar, 3-column masonry grid; collapses sidebar on mobile `<= 560px`).
+- Synchronous pre-paint `<script>` reads `localStorage.getItem('flutter.link_vault_dark_mode_v1')` with `prefers-color-scheme` fallback and sets `data-theme` + root `backgroundColor` before first paint to eliminate any light/dark flash.
+- Respects `@media (prefers-reduced-motion: reduce)` and removes `#lv-splash` smoothly on `flutter-first-frame`.
+
+### D. UI, Typography & Lifecycle Rules
+- **Typography (`app_theme.dart`):** `IBM Plex Sans Arabic` via `google_fonts` with `TextLeadingDistribution.even` to prevent vertical clipping/drift in Arabic & English controls.
+- **Dialog Controllers (`text_prompt_dialog.dart`):** Never dispose a `TextEditingController` right after `showDialog` resolves while the route exit animation is still running; use `showTextPromptDialog(...)` or own controllers inside a `StatefulWidget` dialog.
 
 ---
 
-## 5. Platform Configuration & Known Build Gotchas
+## 5. Security Architecture & Pending Hardening Items
 
-### macOS (`macos/`)
-1. **Deployment Target:** Set to `12.0` in `macos/Runner.xcodeproj/project.pbxproj` and `macos/Podfile` (including `post_install` hook) to satisfy modern plugin requirements.
-2. **Apple Silicon Release Build Fix:** `macos/Runner/Configs/Release.xcconfig` includes `ARCHS = arm64` and `EXCLUDED_ARCHS = x86_64` to prevent Flutter 3.32's `release_unpack_macos` universal binary build failure on M-series Macs.
-3. **App Sandbox Disabled:** Both `macos/Runner/DebugProfile.entitlements` and `macos/Runner/Release.entitlements` set `com.apple.security.app-sandbox` to `false` so local HTTP loopback OAuth, arbitrary JSON file linking via `file_picker`, and outbound network requests work smoothly for personal desktop usage. (If targeting the Mac App Store in the future, re-enable sandbox and add `com.apple.security.network.client`, `com.apple.security.network.server`, and user-selected file entitlements.)
+### Implemented Controls
+- **No hardcoded secrets:** `deploy-web.yml` injects only public `GDRIVE_WEB_CLIENT_ID` and `PREVIEW_WORKER_URL`; `.env.gdrive` is gitignored.
+- **URL Scheme Validation (`SecurityUtils`):** Enforces `http`/`https`-only URIs in `link_card.dart`, `link_detail_sheet.dart`, `link_preview_service.dart`, `backup_service.dart`, `json_sync_service.dart`, and `thumbnail_cache_service.dart`.
+- **Cache & Import Bounds:** `ThumbnailCacheService` sanitizes `linkId` (`sanitizeFileToken`), enforces `p.isWithin(cacheDir, path)`, blocks `image/svg+xml`, and caps images at 10 MB; `LinksCubit.importBackup()` caps JSON files at 15 MB.
+- **Web Headers:** `<meta name="referrer" content="strict-origin-when-cross-origin">` in `web/index.html`; `X-Content-Type-Options: nosniff` and sandboxed image CSP in `cloudflare_worker/worker.js`.
 
-### Android (`android/`)
-1. **`AndroidManifest.xml`:**
-   - Includes `android.permission.INTERNET`.
-   - Includes `android:usesCleartextTraffic="true"` (for loopback `127.0.0.1` OAuth redirect).
-   - Includes `<queries>` intents for `https` and `http` schemes (required by `url_launcher` on Android 11+).
-   - App label set to `LinkVault`.
-2. **Launcher Icons:** Configured in `pubspec.yaml` under `flutter_launcher_icons` (`android: true`, `macos: generate: true`, `ios: false`, `windows: generate: false`). Regenerate with `dart run flutter_launcher_icons`.
+### Known Remaining Hardening Candidates (Require Explicit Approval Before Changing)
+1. **Desktop Loopback OAuth (`platform_io_native.dart`):** Currently binds `InternetAddress.anyIPv4` without an OAuth `state` CSRF parameter and interpolates `authError` directly into HTML; tighten to `InternetAddress.loopbackIPv4` (`127.0.0.1`), add `state` verification, and HTML-escape error output.
+2. **Android Cleartext Traffic (`AndroidManifest.xml`):** Currently `android:usesCleartextTraffic="true"` (trade-off if users save HTTP-only links on Android).
+3. **HTTP Security Headers on Web Hosting:** GitHub Pages does not support custom HTTP response headers (`CSP`, `X-Frame-Options`, `HSTS`); migrating Web hosting to Cloudflare Pages (with a `_headers` file) enables full response-header hardening.
 
 ---
 
-## 6. Public Repo & Security Checklist
+## 6. Platform Build Notes
 
-- **No hardcoded secrets:** OAuth Client IDs, Client Secrets, emails, and tokens are never committed to the repository.
-- **`.gitignore` protections:** Ignores `/build/`, `/release/`, `*.jks`, `*.keystore`, `key.properties`, `link_vault_gdrive_auth.json`, and `link_vault_sync_config.json`.
-- **Release binaries:** Keep `LinkVault.app` and `LinkVault-android.apk` out of git history; attach them to GitHub Releases if distributing publicly.
-
----
-
-## 7. Suggested Next Improvements (Roadmap)
-
-- **Android Share Sheet Integration:** Register an `ACTION_SEND` intent filter (e.g., via `receive_sharing_intent`) so users can share links directly from Instagram, YouTube, or Chrome into LinkVault.
-- **Native Android Google Sign-In / Custom URL Scheme (`app_links`):** Optional alternative to loopback OAuth for zero-copy Android sign-in if registering an Android OAuth client with SHA-1 fingerprint.
-- **Automated Tests:** Add unit tests for `JsonSyncService` merge/tombstone logic, `LinkPreviewService` HTML parsing, and widget tests for responsive breakpoints.
-- **Windows / Linux Desktop Support:** Run `flutter create --platforms=windows .`, enable `windows.generate: true` in `pubspec.yaml`, and add `sqflite_common_ffi` initialization for Windows/Linux.
-- **Encrypted Sync Payload:** Optional client-side passphrase encryption before uploading `link_vault_sync.json` to Google Drive.
+- **macOS (`macos/`):** Deployment target `12.0`; `Release.xcconfig` pins `ARCHS = arm64` / `EXCLUDED_ARCHS = x86_64` for Apple Silicon release builds; App Sandbox disabled for personal desktop loopback OAuth and arbitrary local JSON file picking.
+- **Windows / Linux:** Desktop builds run via GitHub Actions (`build-windows.yml`, `build-linux.yml`) using `sqflite_common_ffi`.
+- **Android:** Requires `INTERNET` and `https`/`http` `<queries>` in `AndroidManifest.xml`. Regenerate launcher icons via `dart run flutter_launcher_icons`.
