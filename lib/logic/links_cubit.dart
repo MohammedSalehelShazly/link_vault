@@ -498,6 +498,20 @@ class LinksCubit extends Cubit<LinksState> {
             : 'Synced with Google Drive (LinkVault/link_vault_sync.json).';
         _emitFeedback(msg);
       }
+    } on GoogleDriveSessionExpiredException {
+      emit(
+        state.copyWith(
+          isSyncing: false,
+          isGoogleDriveConnected: false,
+          clearGoogleDriveEmail: true,
+        ),
+      );
+      _emitFeedback(
+        state.isArabic
+            ? 'انتهت جلسة Google Drive، يرجى تسجيل الدخول مرة أخرى.'
+            : 'Google Drive session expired. Please sign in again.',
+        isError: true,
+      );
     } catch (e) {
       emit(state.copyWith(isSyncing: false));
       _emitFeedback('Google Drive sync error: $e', isError: true);
@@ -531,6 +545,20 @@ class LinksCubit extends Cubit<LinksState> {
             isSyncing: false,
             googleDriveLastSyncedAt: DateTime.now(),
           ),
+        );
+      } on GoogleDriveSessionExpiredException {
+        emit(
+          state.copyWith(
+            isSyncing: false,
+            isGoogleDriveConnected: false,
+            clearGoogleDriveEmail: true,
+          ),
+        );
+        _emitFeedback(
+          state.isArabic
+              ? 'تم الحفظ محليًا، لكن انتهت جلسة Google Drive — يرجى تسجيل الدخول مرة أخرى.'
+              : 'Saved locally, but your Google Drive session expired. Please sign in again.',
+          isError: true,
         );
       } catch (e) {
         emit(state.copyWith(isSyncing: false));

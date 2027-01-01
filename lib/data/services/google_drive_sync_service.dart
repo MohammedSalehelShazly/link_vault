@@ -9,6 +9,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/platform/platform_io.dart';
 
+class GoogleDriveSessionExpiredException implements Exception {
+  const GoogleDriveSessionExpiredException([
+    this.message = 'Google Drive session expired. Please sign in again.',
+  ]);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class GoogleDriveAuthState {
   const GoogleDriveAuthState({
     this.clientId,
@@ -162,6 +173,11 @@ class GoogleDriveSyncService {
       _auth = const GoogleDriveAuthState();
     }
 
+    // On Web, never trust a stale accessToken read from localStorage.
+    if (kIsWeb && _auth.accessToken != null && _auth.accessToken!.isNotEmpty) {
+      _auth = _auth.copyWith(accessToken: '');
+    }
+
     // Only attempt silent Google Sign-In restore if the user previously connected.
     // This avoids a 10-12s GIS timeout on Web when visiting signed-out.
     if (_auth.isNativeGoogleSignIn &&
@@ -170,24 +186,22 @@ class GoogleDriveSyncService {
         final account = await _googleSignIn
             .signInSilently()
             .timeout(const Duration(seconds: 4));
-        if (account != null) {
-          final token = await _extractTokenFromAccount(account);
+        final token =
+            account != null ? await _extractTokenFromAccount(account) : null;
+        if (account != null && token != null && token.isNotEmpty) {
           _auth = _auth.copyWith(
-            accessToken: token ?? _auth.accessToken,
-            tokenExpiry: token != null
-                ? DateTime.now().add(const Duration(minutes: 50))
-                : _auth.tokenExpiry,
+            accessToken: token,
+            tokenExpiry: DateTime.now().add(const Duration(minutes: 50)),
             userEmail: account.email,
             isNativeGoogleSignIn: true,
           );
           await _saveAuth();
         } else {
-          _auth = _auth.copyWith(
-            isNativeGoogleSignIn: false,
-            accessToken: '',
-          );
+          await _clearExpiredSession();
         }
-      } catch (_) {}
+      } catch (_) {
+        await _clearExpiredSession();
+      }
     }
 
     return _auth;
@@ -219,9 +233,10 @@ class GoogleDriveSyncService {
     final payload = {
       'clientId': _auth.clientId,
       'clientSecret': _auth.clientSecret,
-      'accessToken': _auth.accessToken,
-      'refreshToken': _auth.refreshToken,
-      'tokenExpiry': _auth.tokenExpiry?.toIso8601String(),
+      // Keep Web access tokens strictly in memory (never in localStorage).
+      'accessToken': kIsWeb ? null : _auth.accessToken,
+      'refreshToken': kIsWeb ? null : _auth.refreshToken,
+      'tokenExpiry': kIsWeb ? null : _auth.tokenExpiry?.toIso8601String(),
       'driveFolderId': _auth.driveFolderId,
       'driveFileId': _auth.driveFileId,
       'userEmail': _auth.userEmail,
@@ -390,14 +405,53 @@ class GoogleDriveSyncService {
     await _saveAuth();
   }
 
-  Future<String> _ensureAccessToken() async {
+  Future<void> _clearExpiredSession() async {
+    _auth = GoogleDriveAuthState(
+      clientId: _auth.clientId,
+      clientSecret: _auth.clientSecret,
+      refreshToken: kIsWeb ? null : _auth.refreshToken,
+      driveFolderId: _auth.driveFolderId,
+      driveFileId: _auth.driveFileId,
+      lastSyncedAt: _auth.lastSyncedAt,
+      isNativeGoogleSignIn: false,
+    );
+    await _saveAuth();
+  }
+
+  Future<T> _runWithAuthRetry<T>(Future<T> Function(String token) action) async {
+    final token = await _ensureAccessToken();
+    try {
+      return await action(token);
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 401) rethrow;
+      try {
+        final refreshed = await _ensureAccessToken(forceRefresh: true);
+        return await action(refreshed);
+      } on DioException catch (retryError) {
+        if (retryError.response?.statusCode == 401) {
+          await _clearExpiredSession();
+          throw const GoogleDriveSessionExpiredException();
+        }
+        rethrow;
+      } on GoogleDriveSessionExpiredException {
+        await _clearExpiredSession();
+        rethrow;
+      } catch (_) {
+        await _clearExpiredSession();
+        throw const GoogleDriveSessionExpiredException();
+      }
+    }
+  }
+
+  Future<String> _ensureAccessToken({bool forceRefresh = false}) async {
     if (!_auth.isConnected) {
-      throw Exception('Not signed in to Google Drive.');
+      throw const GoogleDriveSessionExpiredException();
     }
 
     if ((isAndroidNative || kIsWeb) && _auth.isNativeGoogleSignIn) {
       final expiry = _auth.tokenExpiry;
-      final cachedStillValid = _auth.accessToken != null &&
+      final cachedStillValid = !forceRefresh &&
+          _auth.accessToken != null &&
           _auth.accessToken!.isNotEmpty &&
           expiry != null &&
           DateTime.now().isBefore(expiry.subtract(const Duration(seconds: 60)));
@@ -405,24 +459,26 @@ class GoogleDriveSyncService {
         return _auth.accessToken!;
       }
 
-      var account = _googleSignIn.currentUser;
+      var account = forceRefresh ? null : _googleSignIn.currentUser;
       account ??= await _googleSignIn
           .signInSilently()
           .timeout(const Duration(seconds: 6), onTimeout: () => null);
       if (account == null) {
-        throw Exception('Google Drive session expired. Please sign in again.');
+        await _clearExpiredSession();
+        throw const GoogleDriveSessionExpiredException();
       }
 
       var token = await _extractTokenFromAccount(account);
-      if (token == null || token.isEmpty) {
+      if (token == null || token.isEmpty || (forceRefresh && token == _auth.accessToken)) {
         final granted = await _googleSignIn.requestScopes(<String>[_driveScope]);
         if (granted) {
           final current = _googleSignIn.currentUser ?? account;
           token = await _extractTokenFromAccount(current);
         }
       }
-      if (token == null || token.isEmpty) {
-        throw Exception('Failed to refresh Google Drive access token.');
+      if (token == null || token.isEmpty || (forceRefresh && token == _auth.accessToken)) {
+        await _clearExpiredSession();
+        throw const GoogleDriveSessionExpiredException();
       }
       _auth = _auth.copyWith(
         accessToken: token,
@@ -434,7 +490,8 @@ class GoogleDriveSyncService {
     }
 
     final expiry = _auth.tokenExpiry;
-    final stillValid = _auth.accessToken != null &&
+    final stillValid = !forceRefresh &&
+        _auth.accessToken != null &&
         _auth.accessToken!.isNotEmpty &&
         expiry != null &&
         DateTime.now().isBefore(expiry.subtract(const Duration(seconds: 60)));
@@ -555,106 +612,108 @@ class GoogleDriveSyncService {
   }
 
   Future<String?> downloadSyncJson() async {
-    final token = await _ensureAccessToken();
-    final fileId = await _findSyncFileId(token);
-    if (fileId == null) return null;
+    return _runWithAuthRetry((token) async {
+      final fileId = await _findSyncFileId(token);
+      if (fileId == null) return null;
 
-    final downloadUri = Uri.https(
-      'www.googleapis.com',
-      '/drive/v3/files/$fileId',
-      {'alt': 'media'},
-    );
-
-    try {
-      final res = await _dio.get<String>(
-        downloadUri.toString(),
-        options: Options(
-          responseType: ResponseType.plain,
-          headers: {'Authorization': 'Bearer $token'},
-        ),
+      final downloadUri = Uri.https(
+        'www.googleapis.com',
+        '/drive/v3/files/$fileId',
+        {'alt': 'media'},
       );
-      return res.data;
-    } on DioException catch (e) {
-      if (e.response?.statusCode == 404) {
-        _auth = GoogleDriveAuthState(
-          clientId: _auth.clientId,
-          clientSecret: _auth.clientSecret,
-          accessToken: _auth.accessToken,
-          refreshToken: _auth.refreshToken,
-          tokenExpiry: _auth.tokenExpiry,
-          driveFolderId: _auth.driveFolderId,
-          userEmail: _auth.userEmail,
-          isNativeGoogleSignIn: _auth.isNativeGoogleSignIn,
+
+      try {
+        final res = await _dio.get<String>(
+          downloadUri.toString(),
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: {'Authorization': 'Bearer $token'},
+          ),
         );
-        await _saveAuth();
-        return null;
+        return res.data;
+      } on DioException catch (e) {
+        if (e.response?.statusCode == 404) {
+          _auth = GoogleDriveAuthState(
+            clientId: _auth.clientId,
+            clientSecret: _auth.clientSecret,
+            accessToken: _auth.accessToken,
+            refreshToken: _auth.refreshToken,
+            tokenExpiry: _auth.tokenExpiry,
+            driveFolderId: _auth.driveFolderId,
+            userEmail: _auth.userEmail,
+            isNativeGoogleSignIn: _auth.isNativeGoogleSignIn,
+          );
+          await _saveAuth();
+          return null;
+        }
+        rethrow;
       }
-      rethrow;
-    }
+    });
   }
 
   Future<void> uploadSyncJson(String jsonContent) async {
-    final token = await _ensureAccessToken();
-    final existingFileId = await _findSyncFileId(token);
+    await _runWithAuthRetry((token) async {
+      final existingFileId = await _findSyncFileId(token);
 
-    if (existingFileId != null) {
-      final updateUri = Uri.https(
-        'www.googleapis.com',
-        '/upload/drive/v3/files/$existingFileId',
-        {'uploadType': 'media'},
-      );
-      await _dio.patch<dynamic>(
-        updateUri.toString(),
-        data: utf8.encode(jsonContent),
-        options: Options(
-          headers: {
-            'Authorization': 'Bearer $token',
-            'Content-Type': 'application/json; charset=UTF-8',
-          },
-        ),
-      );
-    } else {
-      final folderId = await _ensureFolderId(token);
-      final boundary =
-          'link_vault_boundary_${DateTime.now().millisecondsSinceEpoch}';
-      final metadata = jsonEncode({
-        'name': _syncFileName,
-        'mimeType': 'application/json',
-        'parents': [folderId],
-      });
+      if (existingFileId != null) {
+        final updateUri = Uri.https(
+          'www.googleapis.com',
+          '/upload/drive/v3/files/$existingFileId',
+          {'uploadType': 'media'},
+        );
+        await _dio.patch<dynamic>(
+          updateUri.toString(),
+          data: utf8.encode(jsonContent),
+          options: Options(
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json; charset=UTF-8',
+            },
+          ),
+        );
+      } else {
+        final folderId = await _ensureFolderId(token);
+        final boundary =
+            'link_vault_boundary_${DateTime.now().millisecondsSinceEpoch}';
+        final metadata = jsonEncode({
+          'name': _syncFileName,
+          'mimeType': 'application/json',
+          'parents': [folderId],
+        });
 
-      final body = '--$boundary\r\n'
-          'Content-Type: application/json; charset=UTF-8\r\n\r\n'
-          '$metadata\r\n'
-          '--$boundary\r\n'
-          'Content-Type: application/json; charset=UTF-8\r\n\r\n'
-          '$jsonContent\r\n'
-          '--$boundary--';
+        final body = '--$boundary\r\n'
+            'Content-Type: application/json; charset=UTF-8\r\n\r\n'
+            '$metadata\r\n'
+            '--$boundary\r\n'
+            'Content-Type: application/json; charset=UTF-8\r\n\r\n'
+            '$jsonContent\r\n'
+            '--$boundary--';
 
-      final createUri = Uri.https(
-        'www.googleapis.com',
-        '/upload/drive/v3/files',
-        {'uploadType': 'multipart'},
-      );
+        final createUri = Uri.https(
+          'www.googleapis.com',
+          '/upload/drive/v3/files',
+          {'uploadType': 'multipart'},
+        );
 
-      final res = await _dio.post<Map<String, dynamic>>(
-        createUri.toString(),
-        data: utf8.encode(body),
-        options: Options(
-          headers: {
-            'Authorization': 'Bearer $token',
-            'Content-Type': 'multipart/related; boundary=$boundary',
-          },
-        ),
-      );
+        final res = await _dio.post<Map<String, dynamic>>(
+          createUri.toString(),
+          data: utf8.encode(body),
+          options: Options(
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'multipart/related; boundary=$boundary',
+            },
+          ),
+        );
 
-      final createdId = res.data?['id'] as String?;
-      if (createdId != null && createdId.isNotEmpty) {
-        _auth = _auth.copyWith(driveFileId: createdId);
+        final createdId = res.data?['id'] as String?;
+        if (createdId != null && createdId.isNotEmpty) {
+          _auth = _auth.copyWith(driveFileId: createdId);
+        }
       }
-    }
 
-    _auth = _auth.copyWith(lastSyncedAt: DateTime.now());
-    await _saveAuth();
+      _auth = _auth.copyWith(lastSyncedAt: DateTime.now());
+      await _saveAuth();
+    });
   }
 }
