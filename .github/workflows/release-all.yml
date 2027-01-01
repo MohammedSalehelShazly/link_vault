@@ -1,0 +1,295 @@
+name: Release All Platforms
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (optional, defaults to v<version>+<build> from pubspec.yaml)'
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version_name: ${{ steps.ver.outputs.version_name }}
+      build_number: ${{ steps.ver.outputs.build_number }}
+      file_suffix: ${{ steps.ver.outputs.file_suffix }}
+      release_tag: ${{ steps.ver.outputs.release_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Parse version & build number from pubspec.yaml
+        id: ver
+        shell: bash
+        run: |
+          RAW_VERSION=$(grep -E '^version:' pubspec.yaml | head -n 1 | awk '{print $2}' | tr -d '\r')
+          VERSION_NAME="${RAW_VERSION%%+*}"
+          if [[ "$RAW_VERSION" == *"+"* ]]; then
+            BUILD_NUMBER="${RAW_VERSION#*+}"
+          else
+            BUILD_NUMBER="1"
+          fi
+          FILE_SUFFIX="v(${VERSION_NAME})${BUILD_NUMBER}"
+
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ github.event.inputs.release_tag }}" ]]; then
+            RELEASE_TAG="${{ github.event.inputs.release_tag }}"
+          else
+            RELEASE_TAG="v${VERSION_NAME}+${BUILD_NUMBER}"
+          fi
+
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "file_suffix=${FILE_SUFFIX}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved: suffix='${FILE_SUFFIX}', tag='${RELEASE_TAG}'"
+
+  build-windows:
+    needs: prepare
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Ensure Windows platform files exist
+        shell: pwsh
+        run: |
+          if (!(Test-Path "windows")) {
+            flutter create --platforms=windows --project-name link_vault .
+          }
+
+      - name: Set Windows app title to Link vault
+        shell: pwsh
+        run: |
+          $mainCpp = "windows/runner/main.cpp"
+          if (Test-Path $mainCpp) {
+            (Get-Content $mainCpp) -replace 'L"link_vault"', 'L"Link vault"' | Set-Content $mainCpp
+          }
+          $rcFile = "windows/runner/Runner.rc"
+          if (Test-Path $rcFile) {
+            (Get-Content $rcFile) `
+              -replace 'VALUE "FileDescription", "link_vault"', 'VALUE "FileDescription", "Link vault"' `
+              -replace 'VALUE "ProductName", "link_vault"', 'VALUE "ProductName", "Link vault"' |
+              Set-Content $rcFile
+          }
+
+      - name: Install dependencies & generate icon
+        run: |
+          flutter pub get
+          dart run flutter_launcher_icons
+
+      - name: Build Windows Release
+        shell: pwsh
+        env:
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+        run: |
+          $defines = @()
+          if ($env:GDRIVE_CLIENT_ID -and $env:GDRIVE_CLIENT_SECRET) {
+            $defines += "--dart-define=GDRIVE_CLIENT_ID=$($env:GDRIVE_CLIENT_ID)"
+            $defines += "--dart-define=GDRIVE_CLIENT_SECRET=$($env:GDRIVE_CLIENT_SECRET)"
+          }
+          flutter build windows --release @defines
+
+      - name: Package Windows Release ZIP
+        shell: pwsh
+        env:
+          FILE_SUFFIX: ${{ needs.prepare.outputs.file_suffix }}
+        run: |
+          New-Item -ItemType Directory -Force -Path "out" | Out-Null
+          $outFile = "out/Link-vault-windows $($env:FILE_SUFFIX).zip"
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath $outFile -Force
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact-windows
+          path: out/*.zip
+
+  build-macos:
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies & Pods
+        run: |
+          flutter pub get
+          (cd macos && pod install)
+
+      - name: Build macOS Release
+        env:
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+        run: |
+          DEFINES=()
+          if [ -n "${GDRIVE_CLIENT_ID:-}" ] && [ -n "${GDRIVE_CLIENT_SECRET:-}" ]; then
+            DEFINES+=("--dart-define=GDRIVE_CLIENT_ID=${GDRIVE_CLIENT_ID}")
+            DEFINES+=("--dart-define=GDRIVE_CLIENT_SECRET=${GDRIVE_CLIENT_SECRET}")
+          fi
+          flutter build macos --release "${DEFINES[@]}"
+
+      - name: Package macOS Release ZIP
+        env:
+          FILE_SUFFIX: ${{ needs.prepare.outputs.file_suffix }}
+        run: |
+          mkdir -p dist out
+          cp -R "build/macos/Build/Products/Release/link_vault.app" "dist/Link vault.app"
+          ditto -c -k --sequesterRsrc --keepParent "dist/Link vault.app" "out/Link-vault-macos ${FILE_SUFFIX}.zip"
+
+      - name: Upload macOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact-macos
+          path: out/*.zip
+
+  build-android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies & build Android APK
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - name: Package Android Release APK
+        env:
+          FILE_SUFFIX: ${{ needs.prepare.outputs.file_suffix }}
+        run: |
+          mkdir -p out
+          cp "build/app/outputs/flutter-apk/app-release.apk" "out/Link-vault-android ${FILE_SUFFIX}.apk"
+
+      - name: Upload Android Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact-android
+          path: out/*.apk
+
+  build-linux:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsqlite3-dev
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Ensure Linux platform files exist
+        run: |
+          if [ ! -d "linux" ]; then
+            flutter create --platforms=linux --project-name link_vault .
+          fi
+
+      - name: Set Linux app title & application ID
+        run: |
+          if [ -f "linux/runner/my_application.cc" ]; then
+            sed -i 's/"link_vault"/"Link vault"/g' linux/runner/my_application.cc
+          fi
+          if [ -f "linux/CMakeLists.txt" ]; then
+            sed -i 's/set(APPLICATION_ID "com.example.link_vault")/set(APPLICATION_ID "com.vault.link")/g' linux/CMakeLists.txt
+          fi
+
+      - name: Install dependencies & build Linux Release
+        env:
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+        run: |
+          flutter pub get
+          DEFINES=()
+          if [ -n "${GDRIVE_CLIENT_ID:-}" ] && [ -n "${GDRIVE_CLIENT_SECRET:-}" ]; then
+            DEFINES+=("--dart-define=GDRIVE_CLIENT_ID=${GDRIVE_CLIENT_ID}")
+            DEFINES+=("--dart-define=GDRIVE_CLIENT_SECRET=${GDRIVE_CLIENT_SECRET}")
+          fi
+          flutter build linux --release "${DEFINES[@]}"
+
+      - name: Package Linux Release TAR.GZ
+        env:
+          FILE_SUFFIX: ${{ needs.prepare.outputs.file_suffix }}
+        run: |
+          mkdir -p dist/Link-vault-linux out
+          cp -r build/linux/x64/release/bundle/* dist/Link-vault-linux/
+          cp assets/icon/app_icon.png dist/Link-vault-linux/app_icon.png
+          tar -czf "out/Link-vault-linux ${FILE_SUFFIX}.tar.gz" -C dist Link-vault-linux
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact-linux
+          path: out/*.tar.gz
+
+  publish-release:
+    needs: [prepare, build-windows, build-macos, build-android, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          FILE_SUFFIX: ${{ needs.prepare.outputs.file_suffix }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+          else
+            gh release create "$RELEASE_TAG" release-assets/* \
+              --title "Link vault ${FILE_SUFFIX}" \
+              --generate-notes
+          fi
