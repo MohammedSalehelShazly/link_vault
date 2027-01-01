@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
+import '../../core/security/url_security.dart';
+
 class LinkPreviewResult {
   const LinkPreviewResult({
     required this.normalizedUrl,
@@ -42,12 +44,13 @@ class LinkPreviewService {
   /// Web so CORS-restricted thumbnails (e.g. Instagram/Facebook CDN) load cleanly.
   static String resolveWebImageUrl(String imageUrl) {
     if (!kIsWeb) return imageUrl;
+    if (SecurityUtils.tryParseSafeHttpUri(imageUrl) == null) return '';
     final base = workerBaseUrl.trim();
     if (base.isEmpty) return imageUrl;
     final cleanBase = base.endsWith('/') ? base.substring(0, base.length - 1) : base;
     if (imageUrl.startsWith(cleanBase)) return imageUrl;
-    final parsed = Uri.tryParse(cleanBase);
-    if (parsed == null || parsed.host.isEmpty) return imageUrl;
+    final parsed = SecurityUtils.tryParseSafeHttpUri(cleanBase);
+    if (parsed == null) return imageUrl;
     final proxied = parsed.replace(
       path: '/image',
       queryParameters: {'url': imageUrl},
@@ -86,9 +89,13 @@ class LinkPreviewService {
     if (trimmed.isEmpty) return '';
     final parsed = Uri.tryParse(trimmed);
     if (parsed != null && parsed.hasScheme) {
-      return trimmed;
+      return SecurityUtils.isSafeHttpUri(parsed) ? trimmed : '';
     }
-    return Uri(scheme: 'https', host: trimmed).toString();
+    final slashIdx = trimmed.indexOf('/');
+    final host = slashIdx == -1 ? trimmed : trimmed.substring(0, slashIdx);
+    final path = slashIdx == -1 ? '' : trimmed.substring(slashIdx);
+    final candidate = Uri(scheme: 'https', host: host, path: path);
+    return SecurityUtils.isSafeHttpUri(candidate) ? candidate.toString() : '';
   }
 
   bool _isSocialPlatform(String host) {
@@ -333,9 +340,10 @@ class LinkPreviewService {
 
   String? _resolveUrl(Uri baseUri, String raw) {
     try {
-      return baseUri.resolve(raw).toString();
+      final resolved = baseUri.resolve(raw);
+      return SecurityUtils.isSafeHttpUri(resolved) ? resolved.toString() : null;
     } catch (_) {
-      return raw;
+      return null;
     }
   }
 

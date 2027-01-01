@@ -1,18 +1,29 @@
 /**
- * Link vault — Cloudflare Worker for Web Link Previews & CORS-Safe Thumbnails
+ * Link vault — Hardened Cloudflare Worker for Web Link Previews & CORS-Safe Thumbnails
+ *
+ * Optional Environment Variable (recommended in Cloudflare Dashboard -> Settings -> Variables):
+ *   ALLOWED_ORIGINS = comma-separated list of allowed origins (e.g. your GitHub Pages origin)
+ *   When unset, falls back to '*' for backwards compatibility.
  *
  * Endpoints:
  *   GET /preview?url=<encoded_target_url>
- *     Returns JSON: { normalizedUrl, title, description, imageUrl }
  *   GET /image?url=<encoded_image_url>
- *     Streams the remote thumbnail with CORS headers (Access-Control-Allow-Origin: *)
  */
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-};
+const MAX_REDIRECTS = 5;
+const MAX_HTML_BYTES = 2 * 1024 * 1024; // 2 MB cap for HTML preview pages
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB cap for proxied thumbnails
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+]);
 
 const WHATSAPP_HEADERS = {
   'User-Agent': 'WhatsApp/2.23.20.0',
@@ -38,12 +49,67 @@ const BROWSER_HEADERS = {
   'Accept-Language': 'ar,en-US;q=0.9,en;q=0.8',
 };
 
+function buildCorsHeaders(request, env) {
+  const configured = (env && env.ALLOWED_ORIGINS ? String(env.ALLOWED_ORIGINS) : '').trim();
+  const base = {
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+  };
+
+  if (!configured) {
+    return { ...base, 'Access-Control-Allow-Origin': '*' };
+  }
+
+  const allowedList = configured
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  const reqOrigin = (request.headers.get('Origin') || '').replace(/\/+$/, '');
+  if (reqOrigin && allowedList.includes(reqOrigin)) {
+    return { ...base, 'Access-Control-Allow-Origin': reqOrigin, Vary: 'Origin' };
+  }
+  return { ...base, Vary: 'Origin' };
+}
+
+function isOriginAllowed(request, env) {
+  const configured = (env && env.ALLOWED_ORIGINS ? String(env.ALLOWED_ORIGINS) : '').trim();
+  if (!configured) return true;
+  const allowedList = configured
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  const reqOrigin = (request.headers.get('Origin') || '').replace(/\/+$/, '');
+  // Allow browser <img> requests with matching Referer origin or direct Origin header
+  if (reqOrigin && allowedList.includes(reqOrigin)) return true;
+  const referer = request.headers.get('Referer') || '';
+  if (referer) {
+    try {
+      const refOrigin = new URL(referer).origin.replace(/\/+$/, '');
+      if (allowedList.includes(refOrigin)) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function isPrivateHost(hostname) {
-  const h = hostname.toLowerCase();
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (
+    !h ||
     h === 'localhost' ||
+    h === 'metadata.google.internal' ||
+    h === 'metadata' ||
     h.endsWith('.local') ||
+    h.endsWith('.internal') ||
     h === '::1' ||
+    h === '::' ||
+    h.startsWith('fc') ||
+    h.startsWith('fd') ||
+    h.startsWith('fe80') ||
+    h.startsWith('::ffff:') ||
     h.startsWith('127.') ||
     h.startsWith('10.') ||
     h.startsWith('192.168.') ||
@@ -52,12 +118,92 @@ function isPrivateHost(hostname) {
   ) {
     return true;
   }
+
+  // 172.16.0.0/12
   const match172 = h.match(/^172\.(\d+)\./);
   if (match172) {
     const second = parseInt(match172[1], 10);
     if (second >= 16 && second <= 31) return true;
   }
+
+  // 100.64.0.0/10 (CGNAT)
+  const match100 = h.match(/^100\.(\d+)\./);
+  if (match100) {
+    const second = parseInt(match100[1], 10);
+    if (second >= 64 && second <= 127) return true;
+  }
+
   return false;
+}
+
+function isSafeExternalUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL((rawUrl || '').trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (isPrivateHost(parsed.hostname)) return null;
+  return parsed;
+}
+
+/**
+ * Fetches an external URL while manually following redirects and re-validating
+ * every redirect hop against private/internal hosts (SSRF-safe redirect follower).
+ */
+async function safeFetch(initialUrl, headers) {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const parsed = isSafeExternalUrl(currentUrl);
+    if (!parsed) {
+      throw new Error('Disallowed target or redirect URL');
+    }
+    const res = await fetch(parsed.toString(), {
+      headers,
+      redirect: 'manual',
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) return { res, finalUrl: parsed.toString() };
+      currentUrl = new URL(location, parsed.toString()).toString();
+      continue;
+    }
+    return { res, finalUrl: parsed.toString() };
+  }
+  throw new Error('Too many redirects');
+}
+
+async function readTextWithLimit(res, maxBytes) {
+  const contentLength = parseInt(res.headers.get('content-length') || '0', 10);
+  if (contentLength > maxBytes) {
+    return '';
+  }
+  const reader = res.body?.getReader();
+  if (!reader) return '';
+  const chunks = [];
+  let collected = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const remaining = maxBytes - collected;
+    if (value.byteLength >= remaining) {
+      chunks.push(value.subarray(0, remaining));
+      collected += remaining;
+      await reader.cancel();
+      break;
+    }
+    chunks.push(value);
+    collected += value.byteLength;
+  }
+  const merged = new Uint8Array(collected);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder('utf-8', { fatal: false }).decode(merged);
 }
 
 function isSocialPlatform(host) {
@@ -144,22 +290,20 @@ function extractTitleTag(html) {
 function resolveUrl(baseUrl, raw) {
   if (!raw || raw.startsWith('data:')) return null;
   try {
-    return new URL(raw, baseUrl).toString();
+    const resolved = new URL(raw, baseUrl);
+    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return null;
+    return resolved.toString();
   } catch {
     return null;
   }
 }
 
 async function fetchWithHeaders(targetUrl, headers) {
-  const res = await fetch(targetUrl, {
-    headers,
-    redirect: 'follow',
-  });
+  const { res, finalUrl } = await safeFetch(targetUrl, headers);
   if (res.status >= 500) return null;
-  const html = await res.text();
+  const html = await readTextWithLimit(res, MAX_HTML_BYTES);
   if (!html || !html.trim()) return null;
 
-  const finalUrl = res.url || targetUrl;
   const hostLabel = new URL(finalUrl).hostname.replace(/^www\./, '');
 
   const title =
@@ -206,11 +350,12 @@ async function fetchInstagramEmbedFallback(targetUrl, parsedUrl) {
     if (!['reel', 'reels', 'p', 'tv'].includes(type)) return null;
 
     const embedUrl = `${parsedUrl.origin}/${type}/${code}/embed/captioned/`;
-    const res = await fetch(embedUrl, { headers: BROWSER_HEADERS, redirect: 'follow' });
-    const html = await res.text();
+    const { res } = await safeFetch(embedUrl, BROWSER_HEADERS);
+    const html = await readTextWithLimit(res, MAX_HTML_BYTES);
     if (!html) return null;
 
-    const imgMatch = html.match(/class=["'][^"']*EmbeddedMediaImage[^"']*["'][^>]*src=["']([^"']+)["']/i) ||
+    const imgMatch =
+      html.match(/class=["'][^"']*EmbeddedMediaImage[^"']*["'][^>]*src=["']([^"']+)["']/i) ||
       html.match(/src=["']([^"']+)["'][^>]*class=["'][^"']*EmbeddedMediaImage[^"']*["']/i);
     const imageUrl = imgMatch && imgMatch[1] ? decodeHtmlEntities(imgMatch[1]) : null;
 
@@ -228,29 +373,20 @@ async function fetchInstagramEmbedFallback(targetUrl, parsedUrl) {
   }
 }
 
-async function handlePreview(rawUrl) {
-  let targetUrl = (rawUrl || '').trim();
+async function handlePreview(rawUrl, corsHeaders) {
+  const targetUrl = (rawUrl || '').trim();
   if (!targetUrl) {
     return new Response(JSON.stringify({ error: 'Missing url parameter' }), {
       status: 400,
-      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
 
-  let parsed;
-  try {
-    parsed = new URL(targetUrl);
-  } catch {
-    return new Response(JSON.stringify({ error: 'Invalid URL' }), {
-      status: 400,
-      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-    });
-  }
-
-  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || isPrivateHost(parsed.hostname)) {
+  const parsed = isSafeExternalUrl(targetUrl);
+  if (!parsed) {
     return new Response(JSON.stringify({ error: 'Disallowed URL' }), {
       status: 403,
-      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
 
@@ -314,70 +450,101 @@ async function handlePreview(rawUrl) {
   return new Response(JSON.stringify(payload), {
     status: 200,
     headers: {
-      ...CORS_HEADERS,
+      ...corsHeaders,
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'public, max-age=3600',
     },
   });
 }
 
-async function handleImageProxy(rawUrl) {
-  let parsed;
+async function handleImageProxy(rawUrl, corsHeaders) {
+  const parsed = isSafeExternalUrl(rawUrl);
+  if (!parsed) {
+    return new Response('Disallowed image URL', { status: 403, headers: corsHeaders });
+  }
+
+  let res;
   try {
-    parsed = new URL((rawUrl || '').trim());
-  } catch {
-    return new Response('Invalid image URL', { status: 400, headers: CORS_HEADERS });
-  }
-
-  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || isPrivateHost(parsed.hostname)) {
-    return new Response('Disallowed image URL', { status: 403, headers: CORS_HEADERS });
-  }
-
-  const res = await fetch(parsed.toString(), {
-    headers: {
+    ({ res } = await safeFetch(parsed.toString(), {
       'User-Agent': BROWSER_HEADERS['User-Agent'],
       Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-    },
-    redirect: 'follow',
-  });
+    }));
+  } catch {
+    return new Response('Disallowed image redirect', { status: 403, headers: corsHeaders });
+  }
 
-  const contentType = res.headers.get('content-type') || 'image/jpeg';
-  if (!res.ok || contentType.toLowerCase().includes('text/html')) {
-    return new Response('Image unavailable', { status: 404, headers: CORS_HEADERS });
+  const rawContentType = (res.headers.get('content-type') || '').toLowerCase();
+  const mimeType = rawContentType.split(';')[0].trim();
+  const contentLength = parseInt(res.headers.get('content-length') || '0', 10);
+
+  if (!res.ok || !ALLOWED_IMAGE_MIME_TYPES.has(mimeType) || contentLength > MAX_IMAGE_BYTES) {
+    return new Response('Image unavailable', { status: 404, headers: corsHeaders });
   }
 
   return new Response(res.body, {
     status: 200,
     headers: {
-      ...CORS_HEADERS,
-      'Content-Type': contentType,
+      ...corsHeaders,
+      'Content-Type': mimeType,
+      'Content-Security-Policy': "default-src 'none'; sandbox",
       'Cache-Control': 'public, max-age=86400',
     },
   });
 }
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
+    const corsHeaders = buildCorsHeaders(request, env);
+
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      return new Response(null, { status: 204, headers: corsHeaders });
     }
 
+    if (request.method !== 'GET') {
+      return new Response('Method Not Allowed', { status: 405, headers: corsHeaders });
+    }
+
+    if (!isOriginAllowed(request, env)) {
+      return new Response('Forbidden Origin', { status: 403, headers: corsHeaders });
+    }
+
+
     const url = new URL(request.url);
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+
+    if (url.pathname === '/preview' && env && env.PREVIEW_RATE_LIMITER) {
+      const { success } = await env.PREVIEW_RATE_LIMITER.limit({ key: `preview:${ip}` });
+      if (!success) {
+        return new Response('Too Many Requests', {
+          status: 429,
+          headers: { ...corsHeaders, 'Retry-After': '60' },
+        });
+      }
+    } else if (url.pathname === '/image' && env && env.IMAGE_RATE_LIMITER) {
+      const { success } = await env.IMAGE_RATE_LIMITER.limit({ key: `image:${ip}` });
+      if (!success) {
+        return new Response('Too Many Requests', {
+          status: 429,
+          headers: { ...corsHeaders, 'Retry-After': '60' },
+        });
+      }
+    }
+
     if (url.pathname === '/preview') {
-      return handlePreview(url.searchParams.get('url'));
+      return handlePreview(url.searchParams.get('url'), corsHeaders);
     }
     if (url.pathname === '/image') {
-      return handleImageProxy(url.searchParams.get('url'));
+      return handleImageProxy(url.searchParams.get('url'), corsHeaders);
     }
 
     return new Response(
       JSON.stringify({
         service: 'Link vault Preview Worker',
-        endpoints: ['/preview?url=...', '/image?url=...'],
+        status: 'ok',
       }),
       {
         status: 200,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       }
     );
   },

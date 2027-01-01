@@ -285,6 +285,7 @@ class LinksCubit extends Cubit<LinksState> {
   static const _themePrefKey = 'link_vault_dark_mode_v1';
   static const _sortOrderPrefKey = 'link_vault_sort_order_v1';
   static const _localePrefKey = 'link_vault_locale_v1';
+  static const _maxImportBytes = 15 * 1024 * 1024;
 
   SyncConfig _syncConfig = const SyncConfig();
 
@@ -898,17 +899,46 @@ class LinksCubit extends Cubit<LinksState> {
       );
       if (picked == null || picked.files.isEmpty) return;
 
+      final pickedFile = picked.files.single;
+      if (pickedFile.size > _maxImportBytes) {
+        _emitFeedback(
+          state.isArabic
+              ? 'حجم ملف النسخة الاحتياطية يتجاوز الحد المسموح (15 ميجابايت).'
+              : 'Backup file exceeds the 15 MB safety limit.',
+          isError: true,
+        );
+        return;
+      }
+
       String? rawJson;
       if (kIsWeb) {
-        final bytes = picked.files.single.bytes;
+        final bytes = pickedFile.bytes;
         if (bytes == null) return;
+        if (bytes.length > _maxImportBytes) {
+          _emitFeedback(
+            state.isArabic
+                ? 'حجم ملف النسخة الاحتياطية يتجاوز الحد المسموح (15 ميجابايت).'
+                : 'Backup file exceeds the 15 MB safety limit.',
+            isError: true,
+          );
+          return;
+        }
         rawJson = utf8.decode(bytes);
       } else {
-        final path = picked.files.single.path;
+        final path = pickedFile.path;
         if (path == null) return;
         rawJson = await readLocalTextFile(path);
       }
       if (rawJson == null || rawJson.isEmpty) return;
+      if (rawJson.length > _maxImportBytes) {
+        _emitFeedback(
+          state.isArabic
+              ? 'حجم ملف النسخة الاحتياطية يتجاوز الحد المسموح (15 ميجابايت).'
+              : 'Backup file exceeds the 15 MB safety limit.',
+          isError: true,
+        );
+        return;
+      }
 
       emit(state.copyWith(isBusy: true));
       final existingUrls =

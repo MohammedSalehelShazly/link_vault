@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:uuid/uuid.dart';
 
+import '../../core/security/url_security.dart';
 import '../models/link_item.dart';
 import 'thumbnail_cache_service.dart';
 
@@ -70,11 +71,13 @@ class BackupService {
         continue;
       }
 
-      final url = (entry['url'] as String?)?.trim() ?? '';
-      if (url.isEmpty || existingUrls.contains(url.toLowerCase())) {
+      final rawUrl = (entry['url'] as String?)?.trim() ?? '';
+      final safeUri = SecurityUtils.tryParseSafeHttpUri(rawUrl);
+      if (safeUri == null || existingUrls.contains(rawUrl.toLowerCase())) {
         skipped++;
         continue;
       }
+      final url = safeUri.toString();
 
       final id = (entry['id'] as String?)?.trim().isNotEmpty == true
           ? entry['id'] as String
@@ -93,7 +96,8 @@ class BackupService {
               .toSet()
               .toList()
           : <String>[];
-      final thumbnailUrl = entry['thumbnailUrl'] as String?;
+      final rawThumbUrl = entry['thumbnailUrl'] as String?;
+      final thumbnailUrl = SecurityUtils.tryParseSafeHttpUri(rawThumbUrl)?.toString();
       final thumbnailBase64 = entry['thumbnailBase64'] as String?;
       final thumbnailExt = entry['thumbnailExt'] as String?;
 

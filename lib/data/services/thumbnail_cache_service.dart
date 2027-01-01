@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path/path.dart' as p;
 
 import '../../core/platform/platform_io.dart';
+import '../../core/security/url_security.dart';
 
 class ThumbnailCacheService {
   ThumbnailCacheService({Dio? dio})
@@ -14,7 +15,7 @@ class ThumbnailCacheService {
                 connectTimeout: const Duration(seconds: 12),
                 receiveTimeout: const Duration(seconds: 18),
                 followRedirects: true,
-                maxRedirects: 6,
+                maxRedirects: 5,
                 headers: const {
                   'User-Agent':
                       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
@@ -26,8 +27,17 @@ class ThumbnailCacheService {
             );
 
   final Dio _dio;
+  static const int _maxDownloadBytes = 10 * 1024 * 1024; // 10 MB remote image cap
   static const int _maxExportBytes = 2 * 1024 * 1024; // 2 MB cap per embedded image
   static const int _maxWebInlineBase64Chars = 220 * 1024; // keep browser storage lean
+
+  static const Set<String> _allowedImageExtensions = {
+    '.jpg',
+    '.jpeg',
+    '.png',
+    '.webp',
+    '.gif',
+  };
 
   Future<String?> _getCacheDirPath() async {
     final supportPath = await getAppSupportPath();
@@ -37,28 +47,57 @@ class ThumbnailCacheService {
     return dirPath;
   }
 
+  /// Builds a guaranteed in-directory file path immune to path traversal.
+  String? _buildSafeCachePath(String dirPath, String linkId, String ext) {
+    final safeId = SecurityUtils.sanitizeFileToken(linkId);
+    final safeExt = _allowedImageExtensions.contains(ext.toLowerCase())
+        ? (ext.toLowerCase() == '.jpeg' ? '.jpg' : ext.toLowerCase())
+        : '.jpg';
+    final fileName = '${safeId}_${DateTime.now().millisecondsSinceEpoch}$safeExt';
+    final normalizedDir = p.normalize(dirPath);
+    final candidate = p.normalize(p.join(normalizedDir, fileName));
+    if (!p.isWithin(normalizedDir, candidate)) return null;
+    return candidate;
+  }
+
+  bool _isAllowedRasterContentType(String contentType) {
+    final lower = contentType.toLowerCase().split(';').first.trim();
+    if (lower.isEmpty) return true; // fallback to extension when header omitted
+    if (lower == 'image/svg+xml') return false;
+    return lower.startsWith('image/');
+  }
+
   Future<String?> cacheFromUrl(String imageUrl, String linkId) async {
     if (kIsWeb) {
       // On web, images render directly via networkUrl (or Cloudflare Worker /image proxy).
       return null;
     }
+    final safeUri = SecurityUtils.tryParseSafeHttpUri(imageUrl);
+    if (safeUri == null) return null;
+
     try {
       final response = await _dio.get<List<int>>(
-        imageUrl,
+        safeUri.toString(),
         options: Options(responseType: ResponseType.bytes),
       );
       final bytes = response.data;
-      if (bytes == null || bytes.isEmpty) return null;
+      if (bytes == null || bytes.isEmpty || bytes.length > _maxDownloadBytes) {
+        return null;
+      }
 
       final contentType = response.headers.value('content-type') ?? '';
-      if (contentType.toLowerCase().contains('text/html')) return null;
+      if (!_isAllowedRasterContentType(contentType)) return null;
 
-      final ext = _resolveExtension(contentType: contentType, urlOrPath: imageUrl);
+      final ext = _resolveExtension(
+        contentType: contentType,
+        urlOrPath: safeUri.toString(),
+      );
       final dirPath = await _getCacheDirPath();
       if (dirPath == null) return null;
 
-      final fileName = '${linkId}_${DateTime.now().millisecondsSinceEpoch}$ext';
-      final fullPath = p.join(dirPath, fileName);
+      final fullPath = _buildSafeCachePath(dirPath, linkId, ext);
+      if (fullPath == null) return null;
+
       await writeLocalBytes(fullPath, bytes);
       return fullPath;
     } catch (_) {
@@ -68,16 +107,21 @@ class ThumbnailCacheService {
 
   Future<String?> cacheFromLocalFile(String sourcePath, String linkId) async {
     if (sourcePath.startsWith('data:image/')) {
+      if (sourcePath.toLowerCase().startsWith('data:image/svg')) return null;
       return sourcePath;
     }
     if (kIsWeb) return null;
     try {
+      final length = await localFileLength(sourcePath);
+      if (length == 0 || length > _maxDownloadBytes) return null;
+
       final dirPath = await _getCacheDirPath();
       if (dirPath == null) return null;
 
       final ext = _resolveExtension(urlOrPath: sourcePath);
-      final fileName = '${linkId}_${DateTime.now().millisecondsSinceEpoch}$ext';
-      final targetPath = p.join(dirPath, fileName);
+      final targetPath = _buildSafeCachePath(dirPath, linkId, ext);
+      if (targetPath == null) return null;
+
       final copied = await copyLocalFile(sourcePath, targetPath);
       return copied ? targetPath : null;
     } catch (_) {
@@ -99,17 +143,14 @@ class ThumbnailCacheService {
     }
     try {
       final bytes = base64Decode(base64Data);
-      if (bytes.isEmpty) return null;
+      if (bytes.isEmpty || bytes.length > _maxDownloadBytes) return null;
 
       final dirPath = await _getCacheDirPath();
       if (dirPath == null) return null;
 
-      final safeExt = (ext != null && ext.startsWith('.') && ext.length <= 6)
-          ? ext
-          : '.jpg';
-      final fileName =
-          '${linkId}_${DateTime.now().millisecondsSinceEpoch}$safeExt';
-      final targetPath = p.join(dirPath, fileName);
+      final targetPath = _buildSafeCachePath(dirPath, linkId, ext ?? '.jpg');
+      if (targetPath == null) return null;
+
       await writeLocalBytes(targetPath, bytes);
       return targetPath;
     } catch (_) {
@@ -126,6 +167,7 @@ class ThumbnailCacheService {
       final commaIndex = localPath.indexOf(',');
       if (commaIndex == -1) return null;
       final header = localPath.substring(0, commaIndex);
+      if (header.toLowerCase().contains('svg')) return null;
       final data = localPath.substring(commaIndex + 1);
       if (data.isEmpty) return null;
       final ext = _extFromDataHeader(header);
@@ -190,7 +232,7 @@ class ThumbnailCacheService {
 
     final cleanPath = Uri.tryParse(urlOrPath)?.path ?? urlOrPath;
     final ext = p.extension(cleanPath).toLowerCase();
-    if (const ['.png', '.jpg', '.jpeg', '.webp', '.gif'].contains(ext)) {
+    if (_allowedImageExtensions.contains(ext)) {
       return ext == '.jpeg' ? '.jpg' : ext;
     }
     return '.jpg';

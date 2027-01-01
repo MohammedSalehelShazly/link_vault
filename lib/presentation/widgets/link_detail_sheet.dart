@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/l10n/app_strings.dart';
+import '../../core/security/url_security.dart';
 import '../../data/models/link_item.dart';
 import '../../data/services/link_preview_service.dart';
 import '../../logic/links_cubit.dart';
@@ -195,7 +196,7 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
   }
 
   Future<void> _openUrl() async {
-    final uri = Uri.tryParse(_displayItem.url);
+    final uri = SecurityUtils.tryParseSafeHttpUri(_displayItem.url);
     if (uri != null) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
@@ -303,8 +304,15 @@ class _LinkDetailSheetBodyState extends State<_LinkDetailSheetBody> {
     );
 
     if (chosen != null && chosen.isNotEmpty && mounted) {
+      final safeUri = SecurityUtils.tryParseSafeHttpUri(chosen);
+      if (safeUri == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.enterValidUrl)),
+        );
+        return;
+      }
       setState(() {
-        _thumbnailUrl = chosen;
+        _thumbnailUrl = safeUri.toString();
         _pickedLocalImagePath = null;
         _existingCachedPath = null;
         _removeThumbnail = false;

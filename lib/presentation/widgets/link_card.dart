@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/l10n/app_strings.dart';
+import '../../core/security/url_security.dart';
 import '../../data/models/link_item.dart';
 import 'thumbnail_view.dart';
 
@@ -42,7 +43,7 @@ class _LinkCardState extends State<LinkCard> {
   }
 
   Future<void> _openUrl() async {
-    final uri = Uri.tryParse(widget.item.url);
+    final uri = SecurityUtils.tryParseSafeHttpUri(widget.item.url);
     if (uri != null) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
