@@ -60,7 +60,7 @@ class LinksState extends Equatable {
     this.selectedTag,
     this.sortOrder = LinkSortOrder.newest,
     this.isGridView = true,
-    this.isDarkMode = false,
+    this.isDarkMode = true,
     this.localeCode = 'en',
     this.feedbackMessage,
     this.feedbackIsError = false,
@@ -318,8 +318,10 @@ class LinksCubit extends Cubit<LinksState> {
       // 1. Load saved theme, locale, sort order & local data immediately
       final prefs = await SharedPreferences.getInstance();
       final savedDarkMode = prefs.getBool(_themePrefKey);
-      final savedSortOrder = _parseSortOrder(prefs.getString(_sortOrderPrefKey));
-      final resolvedLocale = _resolveInitialLocale(prefs.getString(_localePrefKey));
+      final savedSortOrder =
+          _parseSortOrder(prefs.getString(_sortOrderPrefKey));
+      final resolvedLocale =
+          _resolveInitialLocale(prefs.getString(_localePrefKey));
       final links = await _db.getAllLinks();
       _syncConfig = await _syncService.loadConfig();
 
@@ -749,10 +751,8 @@ class LinksCubit extends Cubit<LinksState> {
         cachedPath = await _cacheService.cacheFromUrl(draft.thumbnailUrl!, id);
       }
 
-      final existingOrders = state.allLinks
-          .map((l) => l.sortOrder)
-          .whereType<int>()
-          .toList();
+      final existingOrders =
+          state.allLinks.map((l) => l.sortOrder).whereType<int>().toList();
       final int? newSortOrder = existingOrders.isNotEmpty
           ? (existingOrders.reduce((a, b) => a < b ? a : b) - 1)
           : null;
@@ -1153,8 +1153,9 @@ class LinksCubit extends Cubit<LinksState> {
       emit(
         state.copyWith(
           allLinks: links,
-          selectedCategory:
-              state.selectedCategory == oldName ? trimmed : state.selectedCategory,
+          selectedCategory: state.selectedCategory == oldName
+              ? trimmed
+              : state.selectedCategory,
           isBusy: false,
         ),
       );
@@ -1238,7 +1239,8 @@ class LinksCubit extends Cubit<LinksState> {
       emit(
         state.copyWith(
           allLinks: links,
-          selectedTag: state.selectedTag == oldTag ? cleaned : state.selectedTag,
+          selectedTag:
+              state.selectedTag == oldTag ? cleaned : state.selectedTag,
           isBusy: false,
         ),
       );
