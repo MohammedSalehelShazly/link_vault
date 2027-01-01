@@ -59,6 +59,15 @@ jobs:
           fi
           flutter build web --release --base-href "/${REPO_NAME}/" "${DEFINES[@]}"
 
+      - name: Bundle Landing Page into /landing/
+        run: |
+          if [ -d "landing" ]; then
+            rm -rf build/web/landing
+            mkdir -p build/web/landing
+            cp -R landing/. build/web/landing/
+          fi
+          touch build/web/.nojekyll
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

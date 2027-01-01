@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>سياسة الخصوصية | Link vault</title>
+  <meta name="description" content="سياسة الخصوصية لتطبيق Link vault وتفاصيل التخزين المحلي ومزامنة Google Drive.">
+  <link rel="icon" type="image/png" href="assets/app_icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="nav-wrap">
+    <nav class="nav-bar" aria-label="Secondary navigation">
+      <a class="nav-brand" href="index.html">
+        <img class="nav-logo" src="assets/app_icon.png" alt="Link vault" width="28" height="28">
+        <span class="body-1">Link vault</span>
+      </a>
+      <a class="btn btn-secondary button-sm" href="index.html">العودة للصفحة الرئيسية</a>
+    </nav>
+  </header>
+
+  <main class="container doc-main">
+    <article class="doc-card">
+      <span class="eyebrow caption-3">سياسة الخصوصية</span>
+      <h1 class="heading-3">بياناتك تبقى على جهازك وحسابك فقط</h1>
+      <p class="body-3 text-secondary">
+        صُمم Link vault ليعمل بأسلوب التخزين المحلي أولًا، بحيث تتحكم أنت بالكامل في روابطك وبياناتك بدون أي قاعدة بيانات مركزية أو حسابات إجبارية.
+      </p>
+
+      <h2 class="heading-6">1. التخزين المحلي</h2>
+      <p class="body-3 text-secondary">
+        تُحفظ روابطك وتصنيفاتك والوسوم والصور المصغرة محليًا على جهازك (عبر SQLite وملف JSON على تطبيقات سطح المكتب والهاتف، وعبر تخزين المتصفح على نسخة الويب).
+      </p>
+
+      <h2 class="heading-6">2. مزامنة Google Drive الاختيارية</h2>
+      <p class="body-3 text-secondary">
+        عند اختيارك تفعيل المزامنة بحساب Google، يطلب التطبيق أقل صلاحية ممكنة وهي drive.file فقط. تتيح هذه الصلاحية للتطبيق إنشاء وتحديث ملف المزامنة الخاص به داخل مجلد LinkVault في حساب Google Drive الخاص بك دون أي قدرة على قراءة أو تعديل ملفاتك الأخرى.
+      </p>
+
+      <h2 class="heading-6">3. معاينة الروابط</h2>
+      <p class="body-3 text-secondary">
+        عند لصق رابط جديد، يجلب التطبيق العنوان والوصف وصورة المعاينة من الصفحة العامة للرابط. على نسخة الويب، يتم تمرير طلب المعاينة عبر وسيط بدون حالة (Cloudflare Worker) لجلب البيانات الوصفية فقط دون تخزين أي سجل لروابطك.
+      </p>
+
+      <h2 class="heading-6">4. لا تتبع ولا إعلانات</h2>
+      <p class="body-3 text-secondary">
+        لا يجمع Link vault أي تحليلات استخدام، ولا يشارك أي بيانات مع أطراف ثالثة، ولا يعرض أي إعلانات.
+      </p>
+
+      <div>
+        <a class="btn btn-primary button-sm" href="index.html">العودة إلى Link vault</a>
+      </div>
+    </article>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span class="body-6 text-secondary">Link vault. خزنة روابطك الشخصية على كل أجهزتك.</span>
+      <div class="footer-links">
+        <a class="footer-link body-5" href="index.html">الرئيسية</a>
+        <a class="footer-link body-5" href="terms.html">شروط الاستخدام</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
